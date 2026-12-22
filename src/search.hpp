@@ -111,10 +111,10 @@ struct Sim{
 // Level 0 looks at every candidate shallowly. Each further level keeps the survivors, searches them deeper and
 // uses the previous level's estimate as its prior, so depth refines a verdict instead of restarting it.
 struct Controller{
-  std::vector<Arm> arms; int n=0; int bag=0; int level=0,maxLevel=0; double z=3.0,n0=60; bool done=false; long totalSims=0; int deepest=0;
+  std::vector<Arm> arms; int n=0; int bag=0; int level=0,maxLevel=0; double z=3.0,zMid=2.4,n0=60; bool done=false; long totalSims=0; int deepest=0;
   static int levels(int bag,double coreSec){ if(bag<=2)return 5; if(bag<=4)return 3; if(bag<=7)return 2; return coreSec<4?0:coreSec<60?1:coreSec<300?2:3; }
   void init(Sim&s,int maxArms,double coreSec=0){ arms.clear(); n=0;level=0;done=false;totalSims=0; bag=s.bag; std::vector<Move> v; s.g.subsets(s.p.me,s.bag,rackPts(s.un)); s.g.run(s.b0,&v); std::sort(v.begin(),v.end(),[](const Move&a,const Move&b){return a.eq>b.eq;});
-    int cap=maxArms+(bag<=7?30:0), ex=0; int top=v[0].eq; for(auto&m:v){ if((int)arms.size()>=cap)break; if(m.type==1&&++ex>8)continue; if(m.type==2&&bag>2&&v.size()>1)continue; if(arms.size()>=12&&bag>7&&top-m.eq>30*UNIT)break; arms.push_back({m,{}}); }
+    zMid=coreSec<4?2.4:3.0; int cap=maxArms+(bag<=7?30:0), ex=0; int top=v[0].eq; for(auto&m:v){ if((int)arms.size()>=cap)break; if(m.type==1&&++ex>8)continue; if(m.type==2&&bag>2&&v.size()>1)continue; if(arms.size()>=12&&bag>7&&top-m.eq>30*UNIT)break; arms.push_back({m,{}}); }
     if(bag<=2)for(auto&m:v)if(m.type==2){bool h=false; for(auto&a:arms)h|=a.m.type==2; if(!h)arms.push_back({m,{}});} maxLevel=levels(bag,coreSec); n0=bag>7?60:bag>2?12:3; for(auto&a:arms)a.prior=priorOf(s,a.m); if(arms.size()<2)done=true; }
   static float priorOf(Sim&s,const Move&m){ float e=s.p.spread+m.eq/(float)UNIT; return 1-winP(s.un.n,-e)+e*0.00004f; }
   double score(const Arm&a)const{ return (a.su+n0*a.prior)/(n+n0); }
@@ -124,7 +124,7 @@ struct Controller{
   // frac: share of the time budget already used
   void prune(double frac){ if(n<(bag>7?12:24))return; int b=leader(),left=0; bool close=true; const bool mid=bag>7, deeper=mid&&level<maxLevel;
     for(size_t i=0;i<arms.size();i++){ Arm&a=arms[i]; if(!a.alive||(int)i==b)continue; double s=0,ss=0; const float*x=arms[b].u.data(),*y=a.u.data(); for(int j=0;j<n;j++){double d=x[j]-y[j];s+=d;ss+=d*d;} double m0=s/n, var=(ss-n*m0*m0+(mid?20*0.09:0))/(n+(mid?20:0)), mean=(s+n0*(arms[b].prior-a.prior))/(n+n0), se=std::sqrt(std::max(var,1e-9)/(n+(level?0:n0)));
-      if(mean>(mid?2.4:z)*se+(deeper?0.010:0.0005))a.alive=false; else {left++; if(mean+2*se>0.0015)close=false;} }
+      if(mean>(mid?zMid:z)*se+(deeper?0.010:0.0005))a.alive=false; else {left++; if(mean+2*se>0.0015)close=false;} }
     if(!left){done=true;return;}
     if(level>=maxLevel){ if(close&&n>=400)done=true; return; }
     if(mid?(frac>(level+1.0)/(maxLevel+1)||(close&&n>=2000)):(n>=(level?160:240)||(close&&n>=100)))nextLevel(); }

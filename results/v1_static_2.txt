@@ -1,0 +1,1 @@
+full,600,2 vs static: games 256 win 60.7% +-6.0 spread 23.9 +-12.8  avg 466-442  ms/move 517/0 sims/move 1841/0 eg solved 281/399
