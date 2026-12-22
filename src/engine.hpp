@@ -15,7 +15,7 @@ static const int N=15, NS=225, BLANK=0x40, UNIT=256; // equities are in 1/256 po
 extern double nowMs();
 
 static u32 dataEpoch=1; // bumped when the dictionary or the leave values change
-struct Rng{ u64 s; Rng(u64 x=1):s(x*0x9E3779B97F4A7C15ull+0x1234567){} 
+struct Rng{ u64 s; Rng(u64 x=1){ x^=x>>31; x*=0x7fb5d329728ea185ull; x^=x>>27; x*=0x81dadef4bc2dd44dull; x^=x>>33; s=x+0x1234567; } 
   u64 next(){ s+=0x9E3779B97F4A7C15ull; u64 z=s; z=(z^(z>>30))*0xBF58476D1CE4E5B9ull; z=(z^(z>>27))*0x94D049BB133111EBull; return z^(z>>31);} 
   u32 below(u32 n){ return (u32)(((next()>>32)*(u64)n)>>32);} double unit(){return (next()>>11)*(1.0/9007199254740992.0);} };
 
