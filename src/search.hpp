@@ -1,6 +1,7 @@
 // Search: win model, endgame solver, opponent-rack inference, rollouts, controller.
 #pragma once
 #include "engine.hpp"
+#include <string>
 static const int WS_=300; static std::vector<u16> WT; // win table [unseen 0..100][spread+300], mover to act, 0..65535
 static float winP(int unseen,float s){ if(WT.empty()){ return 1/(1+std::exp(-s/(8+6*std::sqrt((float)unseen)*.7f))); } unseen=std::min(unseen,100); s=std::max(-299.f,std::min(298.99f,s)); int i=(int)std::floor(s); float f=s-i; const u16*w=&WT[unseen*(2*WS_+1)+i+WS_]; return (w[0]*(1-f)+w[1]*f)/65535.f; }
 
@@ -142,6 +143,7 @@ static void runBatch(Sim&s,const std::vector<Move>&ms,int level,u64 seed,int cnt
   Controller::levelParams(s,level); static std::vector<Board> bs; bs.assign(ms.size(),s.b0); for(size_t j=0;j<ms.size();j++)if(ms[j].type==0)bs[j].place(ms[j]); out.resize(cnt*ms.size()); for(int i=0;i<cnt;i++){ u64 sd=(seed+i)*0x9E3779B97F4A7C15ull^0xABCDEF; s.deal(sd); for(size_t j=0;j<ms.size();j++)out[j*cnt+i]=s.roll(ms[j],bs[j],sd); } }
 // single threaded convenience used in native matches
 struct Player{ Sim s; Controller c; Endgame eg; bool infer=true; int maxArms=40; int forceLevel=-1; double inferFrac=0.12; long sims=0; int egSolved=0,egTotal=0;
+  bool opt(const std::string&k,double v){ if(k=="carry")s.useCarry=v; else if(k=="old")s.oldModel=v; else if(k=="rep")s.autoRep=v; else if(k=="ifrac")inferFrac=v; else return false; return true; }
   Move think(const Pos&p,double ms,u64 seed){ double t0=nowMs(); s.useInfer=infer; s.set(p); if(s.bag==0){ if(eg.tt.empty())eg.init(18); Move m; eg.solve(s.b0,p.me,s.un,p.zeros>0,ms,m); egTotal++;egSolved+=eg.solved; return m; }
     c.init(s,maxArms,ms/1000); if(forceLevel>=0&&s.bag>7)c.maxLevel=forceLevel; if(c.done)return c.arms[0].m; s.infer(ms*inferFrac,seed); std::vector<Sample> o; int cnt=16; u64 sd=seed*1000003;
     while(!c.done&&nowMs()-t0<ms){ std::vector<int> ids; std::vector<Move> mv; for(size_t i=0;i<c.arms.size();i++)if(c.arms[i].alive){ids.push_back(i);mv.push_back(c.arms[i].m);} int k=std::max(4,std::min(64,(int)(600/ids.size()))); if(s.bag<=7)k=c.level?2:s.bag>2?24:8; runBatch(s,mv,c.level,sd,k,o); sd+=k; c.add(k,ids,o.data()); c.prune((nowMs()-t0)/ms); }

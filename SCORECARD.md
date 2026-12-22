@@ -71,3 +71,19 @@ Measured on 691 recorded Macondo turns (1.2 s per move), every variant on the sa
 - **v2** inference from plays not made, tiles kept, earlier turns and learned skill; progressive depth; anagram-based best-play finder
 - **v3** cached row geometry and tighter bounds (1.9x faster), frontier pruning in endgames
 - **v4** inference tuned on real Macondo games, concession-aware; late-game levels keep earlier evidence; random seeding fixed
+- **v5** faster complete move listing in endgames (66% of endings solved within 2 s, was 59%, same endings)
+
+## Ideas tested and rejected
+
+Played as fast games between two versions of the simple player, so the intervals are tight.
+
+| Idea | Games | Win rate against the current version |
+| --- | --- | --- |
+| Tile values retrained on 4x more data | 58,778 | 50.0% ± 0.4 |
+| Positional term (opened triple-word lanes, covered bonus squares, 24 features) | 22,516 | 50.6% ± 0.7 |
+| Learned value of leaving 1 to 4 tiles in the bag | 44,838 | 50.3% ± 0.5 |
+| Quackle's published bag-timing table | 43,114 | 49.4% ± 0.5 |
+
+## Luck correction
+
+From v5 on, matches also record how lucky every draw was: the drawn rack is compared with 14 redraws from the same bag, each judged by its best play and by ten short playouts. The expected value of that difference is zero, so subtracting it cannot favour either side. It reduces the variance of the win rate about 2.4 times and of the margin about 2.9 times. See `Luck` in `tools/match.cpp` and `tools/stat.py`.
