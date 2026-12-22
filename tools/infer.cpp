@@ -1,0 +1,13 @@
+// Measures rack inference: average log2(probability given to the tiles really kept / prior probability). Higher is better, 0 = no information.
+#include "../src/common.hpp"
+#include "../src/search.hpp"
+#include <chrono>
+double nowMs(){return std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();}
+// Opponent types: 0 best static, 1 mild noise (tau 3), 2 weak (tau 10), 3 misses 60% of plays then best, 4 search engine 0.25s
+static Move play(int type,const Board&b,const Rack&k,int bn,Rng&r,Player&P,const Pos&p){ static Gen g; if(type==4)return P.think(p,250,r.next()); g.subsets(k,bn,0); if(!type){g.run(b,0);return g.best;} std::vector<Move> v; g.run(b,&v); int bi=-1; double bs=-1e18; for(size_t i=0;i<v.size();i++){ double e=v[i].eq/256.; if(type==3){ if(v[i].type==0&&r.unit()<0.6)continue; } else e+=-(type==1?3:10)*std::log(-std::log(r.unit()+1e-300)); if(e>bs){bs=e;bi=i;} } return v[bi<0?0:bi]; }
+int main(int c,char**v){ initBonus();initChoose();initZob(); loadWords(v[1]);loadLeaves(v[2]); std::string s; readFile(v[3],s); WT.resize(s.size()/2); memcpy(WT.data(),s.data(),s.size()); double sec=atof(v[4]); int maxN=atoi(v[5]); static Sim S; static Player PL; if(c>6){S.oldModel=strchr(v[6],'o');S.useCarry=!strchr(v[6],'c')&&!S.oldModel;S.useSkill=!strchr(v[6],'s');}  
+ for(int type=0;type<5;type++){ Rng r(900+type); double bits[4]={0},ess=0,tm=0; long n=0,cov=0; double end=nowMs()+sec*1000; double byk[8]={0};long nk[8]={0};
+  while(nowMs()<end){ Board b;b.clear();u8 bag[100];int bn=0;for(int t=0;t<=26;t++)for(int i=0;i<cfg.count[t];i++)bag[bn++]=t;for(int i=99;i>0;i--)std::swap(bag[i],bag[r.below(i+1)]);Rack k[2];for(int p=0;p<2;p++)for(int i=0;i<7;i++)k[p].add(bag[--bn]); S.newGame();
+   for(int turn=0,z=0;z<4;turn^=1){ if(bn<8)break; Pos p; memcpy(p.sq,b.sq[0],NS);p.me=k[turn];p.oppN=7; Move m=turn==0?play(0,b,k[0],bn,r,PL,p):play(type,b,k[1],bn,r,PL,p); b.place(m);takeTiles(k[turn],m); Rack kept=k[turn]; while(k[turn].n<7&&bn)k[turn].add(bag[--bn]); if(m.type==1)for(int i=0;i<m.np;i++){bag[bn++]=m.t[i];std::swap(bag[bn-1],bag[r.below(bn)]);} z=m.type==0?0:z+1;
+     if(turn==1&&bn>0&&m.type<2){ Pos q; memcpy(q.sq,b.sq[0],NS);q.me=k[0];q.oppN=7;q.hasLast=true;q.last=m; S.set(q); double t0=nowMs(); S.infer(1e9,r.next(),maxN); tm+=nowMs()-t0; if(m.type==0&&kept.n>0&&kept.n<7){ double lr=S.logRatio(kept); bits[0]+=lr; byk[kept.n]+=lr;nk[kept.n]++; ess+=S.ess; n++; } } } }
+  static const char*nm[5]={"best static","small errors","weak","misses 60% of plays","search engine"}; printf("%-20s n %ld bits %.3f ess %.0f %.0fms | by tiles kept:",nm[type],n,bits[0]/n,ess/n,tm/n); for(int i=1;i<7;i++)printf(" %d:%.2f(%ld)",i,nk[i]?byk[i]/nk[i]:0,nk[i]); puts(""); fflush(stdout); } }
