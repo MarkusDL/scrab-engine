@@ -1,0 +1,1 @@
+bad 0; full,600,-1,1 vs human,90: games 50 win 96.0% +-5.4 spread 181.1 +-57.6  avg 507-326  ms/move 461/0 sims/move 3120/0 eg solved 63/92

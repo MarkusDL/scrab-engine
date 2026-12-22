@@ -1,0 +1,1 @@
+bad 0; full,5000,-1,1 vs quackle,66000: games 22 win 77.3% +-17.5 spread 97.7 +-67.3  avg 502-405  ms/move 3352/7861 sims/move 14949/0 eg solved 20/25

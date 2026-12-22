@@ -11,7 +11,23 @@ Macondo is built from its public source (Zig engine, December 2026) with its wor
 | v1 | `go auto`, 40 candidates | 1.5 s / 1.5 s | 1.05 s / 1.36 s | 94 | 51.6% ± 10.1 | +3.6 |
 | v2 | `go auto`, 40 candidates | 1.5 s / 1.5 s | 1.07 s / 1.37 s | 54 | 59.3% ± 13.1 | +29.7 |
 | *v2 shown Macondo's real tiles (cheating, to find the ceiling)* | `go auto`, 40 candidates | 1.5 s / 1.5 s | 0.91 s / 1.38 s | 54 | *79.6% ± 10.7* | *+87.1* |
-| v3 | `go auto`, all defaults (up to 100 candidates, 1000 mini-simulation inference) | 5 s / 5 s | 3.02 s / 4.27 s | 77 | 60.4% ± 10.9 | +14.6 |
+| v3 | `go auto`, all defaults (up to 100 candidates, 1000 mini-simulation inference) | 5 s / 5 s | 3.02 s / 4.27 s | 78 | 60.9% ± 10.8 | +16.0 |
+| v4 | `go auto`, all defaults | 5 s / 5 s | 3.14 s / 4.19 s | 78 | 54.5% ± 11.1 | +17.7 |
+| **v3 and v4 together** | `go auto`, all defaults | 5 s / 5 s | 3.1 s / 4.2 s | 156 | **57.7% ± 7.8** | +16.9 |
+
+v3 and v4 are not distinguishable on this many games. The late-game changes in v4 and its inference gain are measured separately.
+
+The goal is 75%. The cheating run suggests that is close to what is possible even with full sight of the opponent's tiles, so it is probably out of reach for a fair engine in single games.
+
+Not tested yet: Macondo with several threads or its default 180 s limit, and its neural-network bot (its model file is not in the public repository).
+
+## Against Quackle
+
+Quackle's library, "Championship Player" at its standard 66 s setting, one thread, its own tournament (Collins) leave values and strategy files, on our word list. It stops well before its limit. When we exchange, it is told only that no word was played.
+
+| Our version | Limit per move (ours / theirs) | Time used (ours / theirs) | Games | Our win rate | Average margin |
+| --- | --- | --- | --- | --- | --- |
+| v4 | 5 s / 66 s | 3.35 s / 7.77 s | 46 | 71.7% ± 13.0 | +73.3 |
 
 ## Against simpler players
 
@@ -19,6 +35,8 @@ Macondo is built from its public source (Zig engine, December 2026) with its wor
 | --- | --- | --- | --- | --- |
 | v1 | Best static move (perfect vocabulary, trained leaves) | 0.6 s | 514 | 60.6% ± 4.2 |
 | v1 | Highest-scoring move (perfect vocabulary) | 0.6 s | 166 | 72.9% ± 6.8 |
+| v4 | Knows every word but overlooks 60% of its plays, then takes the best it saw | 0.6 s | 52 | 78.8% ± 11.1 |
+| v4 | Same, overlooking 90% | 0.6 s | 50 | 96.0% ± 5.4 |
 
 ## Tile inference
 
