@@ -23,13 +23,14 @@ struct Endgame{
     u64 key=b.hash^rh(me,0)^rh(op,1)^(passed?ZS[0]:0)^ZS[1]; TTE&e=tt[key&(tt.size()-1)]; u32 hm=0;
     if(e.key==key){ hm=e.mv; if(e.depth>=depth||(e.depth>=0&&!(e.fl&4))){ int f=e.fl&3; if(f==0||(f==1&&e.v>=be)||(f==2&&e.v<=al)){ if(e.fl&4)horizon=true; return e.v; } } }
     bool hsave=horizon; horizon=false; auto&v=ml[ply]; v.clear(); int opp=rackPts(op); g.subsets(me,0,opp); g.run(b,&v); if(v.size()>1)v.back().eq=-(1<<27);
-    for(auto&m:v)if(hm&&mh(m)==hm)m.eq+=1<<28; int cnt=v.size(); if(width&&cnt>width){ std::partial_sort(v.begin(),v.begin()+width,v.end(),[](const Move&x,const Move&y){return x.eq>y.eq;}); cnt=width; } else std::sort(v.begin(),v.end(),[](const Move&x,const Move&y){return x.eq>y.eq;});
+    for(auto&m:v)if(hm&&mh(m)==hm)m.eq+=1<<28; int cnt=v.size(); if(width&&cnt>width){ std::partial_sort(v.begin(),v.begin()+width,v.end(),[](const Move&x,const Move&y){return x.eq>y.eq;}); cnt=width; } else if(!width&&depth<=2&&cnt>(depth==1?12:40)){ cnt=depth==1?12:40; std::partial_sort(v.begin(),v.begin()+cnt,v.end(),[](const Move&x,const Move&y){return x.eq>y.eq;}); }
+    else std::sort(v.begin(),v.end(),[](const Move&x,const Move&y){return x.eq>y.eq;});
     int bestv=-30000,a0=al; u32 bm=0;
     for(int i=0;i<cnt;i++){ Move m=v[i]; int s;
       if(m.type==2){ if(passed)s=opp-rackPts(me); else { s=-nega(b,op,me,depth-1,-be,-al,true,ply+1); } }
       else { Rack r=me; takeTiles(r,m); if(!r.n)s=m.score+2*opp; else { Board nb=b; nb.place(m); if(i==0)s=m.score-nega(nb,op,r,depth-1,m.score-be,m.score-al,false,ply+1); else { s=m.score-nega(nb,op,r,depth-1,m.score-al-1,m.score-al,false,ply+1); if(!abort_&&s>al&&s<be)s=m.score-nega(nb,op,r,depth-1,m.score-be,m.score-al,false,ply+1);} } }
       if(abort_)return 0; if(s>bestv){bestv=s;bm=mh(m);} if(s>al)al=s; if(al>=be)break; }
-    if(width&&cnt<(int)v.size())horizon=true;
+    if(cnt<(int)v.size())horizon=true;
     e.key=key;e.mv=bm;e.v=bestv;e.depth=depth;e.fl=(bestv<=a0?2:bestv>=be?1:0)|(horizon?4:0); horizon|=hsave; return bestv; }
   // iterative deepening at the root; returns best move with final spread change
   int solve(const Board&b,const Rack&me,const Rack&op,bool passed,double ms,Move&bestm,int maxDepth=30,int part=0,int parts=1){
@@ -86,7 +87,7 @@ struct Sim{
     // learn what kind of player this is
     if(cnt>=20){ double z=0; for(int i=0;i<NK;i++)z+=skill.p[i]*ev[i]; if(z>0)for(int i=0;i<NK;i++)skill.p[i]=0.97*skill.p[i]*ev[i]/z+0.03*skill0.p[i]; }
     prev.clear(); prevK=0; if(k>0&&k<=6&&cnt>=100&&tot>0){ prevK=k; std::sort(raw.begin(),raw.end()); for(size_t i=0;i<raw.size();){ size_t j=i; double s=0; while(j<raw.size()&&raw[j].first==raw[i].first){s+=raw[j].second;j++;} prev.push_back({raw[i].first,(float)(s/(j-i)/meanW)}); i=j; } for(int t=0;t<32;t++)for(int c=0;c<8;c++)prevTile[t][c]=(float)((qc[t][c]/tot*cnt+3)/(pc[t][c]+3)); } }
-  std::vector<std::pair<u64,int>> memo; long memoHit=0,memoMiss=0;
+  Gen gp[2]; std::vector<std::pair<u64,int>> memo; long memoHit=0,memoMiss=0;
   void set(const Pos&q){ p=q; b0.clear(); memcpy(b0.sq[0],p.sq,NS); b0.rebuild(); p.unseen(un); bag=std::max(0,un.n-p.oppN); parts.clear();cum.clear();partN=0; if(eg.tt.empty())eg.init(17); if(memo.empty())memo.assign(1<<16,{0,0}); }
   u8 sbag[100]; int sbn=0; Rack sopp;
   bool oracle=false; Rack oracleRack;
@@ -103,7 +104,7 @@ struct Sim{
       if(zeros>=6)return finish(sp-rackPts(k[0])+rackPts(k[1])); turn^=1; sg=-sg;
       if(!bn){ int v; if(egDepth){ u64 key=b.hash^Endgame::rh(k[turn],0)^Endgame::rh(k[!turn],1)^(zeros?ZS[0]:0)^(egDepth*0x9E3779B97F4A7C15ull); auto&e=memo[key&(memo.size()-1)]; if(e.first==key){v=e.second;memoHit++;} else { v=eg.quick(b,k[turn],k[!turn],zeros>0,egDepth,egWidth,egNodes); e={key,v}; memoMiss++; } } else v=eg.playout(b,k[turn],k[!turn],zeros>0); return finish(sp+sg*v); }
       if(ply>=plies&&bn>=7){ float s=sg*sp+(lv[turn]-lv[!turn])/(float)UNIT; float w=winP(bn+7,s); o.u=turn?1-w:w; o.sp=sg*s; o.u+=o.sp*0.00004f; return o; }
-      g.subsets(k[turn],bn,0); g.run(b,0); cm=&g.best; } }
+      Gen&G2=gp[turn]; G2.subsets(k[turn],bn,0); G2.run(b,0); cm=&G2.best; } }
 };
 
 // ---------- controller: decides which candidates get more simulations, and how deep ----------

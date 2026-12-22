@@ -1,5 +1,10 @@
 // Word-game engine core: GADDAG move generator, leaves, simulation, inference, endgame.
 #pragma once
+#ifdef __wasm__
+#define TLS
+#else
+#define TLS thread_local
+#endif
 #include <cstdint>
 #include <cstring>
 #include <cmath>
@@ -9,6 +14,7 @@ typedef uint8_t u8; typedef uint16_t u16; typedef uint32_t u32; typedef uint64_t
 static const int N=15, NS=225, BLANK=0x40, UNIT=256; // equities are in 1/256 points
 extern double nowMs();
 
+static u32 dataEpoch=1; // bumped when the dictionary or the leave values change
 struct Rng{ u64 s; Rng(u64 x=1):s(x*0x9E3779B97F4A7C15ull+0x1234567){} 
   u64 next(){ s+=0x9E3779B97F4A7C15ull; u64 z=s; z=(z^(z>>30))*0xBF58476D1CE4E5B9ull; z=(z^(z>>27))*0x94D049BB133111EBull; return z^(z>>31);} 
   u32 below(u32 n){ return (u32)(((next()>>32)*(u64)n)>>32);} double unit(){return (next()>>11)*(1.0/9007199254740992.0);} };
@@ -104,12 +110,14 @@ static inline int leaveVal(const u8*c){ return LV.empty()?0:LV[leaveRank(c)]; }
 static u64 ZB[NS][128], ZR[2][32][16], ZS[4]; static u8 NB[NS][4];
 static void initZob(){ Rng r(99); for(auto&a:ZB)for(auto&x:a)x=r.next(); for(auto&a:ZR)for(auto&b:a)for(auto&x:b)x=r.next(); for(auto&x:ZS)x=r.next(); }
 struct Move{ int eq; int16_t score; u8 type,dir,line,start,len,np; u8 idx; u8 t[15]; }; // type 0 play,1 exchange,2 pass. for exchange t[] = tiles thrown (np)
+struct LineRef{ u32 off,cnt; };
 struct Board{
+  mutable u32 dirty; mutable u32 epoch; mutable LineRef lr[30]; // cached slot geometry of each row and column
   u8 sq[2][NS]; int16_t xs[2][NS]; u32 cs[2][NS]; u64 hash; int tiles;
-  void clear(){ memset(sq,0,sizeof sq); for(int d=0;d<2;d++)for(int i=0;i<NS;i++){xs[d][i]=-1;cs[d][i]=~0u;} hash=0; tiles=0; }
+  void clear(){ memset(sq,0,sizeof sq); for(int d=0;d<2;d++)for(int i=0;i<NS;i++){xs[d][i]=-1;cs[d][i]=~0u;} hash=0; tiles=0; dirty=~0u; epoch=0; }
   static inline int val(u8 t){ return t&BLANK?0:cfg.pts[t]; }
   void calc(int d,int line,int col){
-    const u8*q=sq[1-d]+col*N; if(q[line])return; int i=line*N+col; bool up=line>0&&q[line-1], dn=line<N-1&&q[line+1];
+    const u8*q=sq[1-d]+col*N; dirty|=1u<<(d*N+line); if(q[line])return; int i=line*N+col; bool up=line>0&&q[line-1], dn=line<N-1&&q[line+1];
     if(!up&&!dn){xs[d][i]=-1;cs[d][i]=~0u;return;}
     int s=0; int a=line; while(a>0&&q[a-1]){a--;s+=val(q[a]);} int b=line; while(b<N-1&&q[b+1]){b++;s+=val(q[b]);}
     xs[d][i]=s; u32 m=0;
@@ -120,15 +128,28 @@ struct Board{
   }
   void place(const Move&m){
     if(m.type)return; int d=m.dir,L=m.line,e=m.start+m.len-1;
-    for(int k=0;k<m.len;k++)if(m.t[k]){ int c=m.start+k; sq[d][L*N+c]=m.t[k]; sq[1-d][c*N+L]=m.t[k]; hash^=ZB[d?c*N+L:L*N+c][m.t[k]]; tiles++; }
+    for(int k=0;k<m.len;k++)if(m.t[k]){ int c=m.start+k; sq[d][L*N+c]=m.t[k]; sq[1-d][c*N+L]=m.t[k]; dirty|=1u<<(d*N+L)|1u<<((1-d)*N+c); hash^=ZB[d?c*N+L:L*N+c][m.t[k]]; tiles++; }
     if(m.start>0)calc(1-d,m.start-1,L); if(e<N-1)calc(1-d,e+1,L);
     for(int k=0;k<m.len;k++)if(m.t[k]){ int c=m.start+k; const u8*q=sq[1-d]+c*N; int a=L; while(a>0&&q[a-1])a--; if(a>0)calc(d,a-1,c); a=L; while(a<N-1&&q[a+1])a++; if(a<N-1)calc(d,a+1,c); }
   }
-  void rebuild(){ hash=0;tiles=0; for(int i=0;i<NS;i++){ sq[1][(i%N)*N+i/N]=sq[0][i]; if(sq[0][i]){hash^=ZB[i][sq[0][i]];tiles++;} }
+  void rebuild(){ dirty=~0u; epoch=0; hash=0;tiles=0; for(int i=0;i<NS;i++){ sq[1][(i%N)*N+i/N]=sq[0][i]; if(sq[0][i]){hash^=ZB[i][sq[0][i]];tiles++;} }
     for(int d=0;d<2;d++)for(int l=0;l<N;l++)for(int c=0;c<N;c++){xs[d][l*N+c]=-1;cs[d][l*N+c]=~0u;calc(d,l,c);} }
 };
 
 // ---------- move generator ----------
+// A slot: a start square, a number of tiles to place and the squares they fill. Independent of the rack.
+struct GSlot{ int16_t co[8]; u64 th; int16_t base,fixed; u16 cols; u8 s,e,n,wm,thr,tl; };
+struct LineCache{ struct E{u64 key;LineRef r;}; std::vector<E> tab; std::vector<GSlot> pool; u32 used=0,epoch=1; static const u32 TB=1u<<14,PL=300000;
+  void reset(){ tab.assign(TB,E{0,{0,0}}); used=0; epoch++; }
+  void ready(){ if(tab.empty()){pool.resize(PL);reset();} else if(used+30*110>PL)reset(); }
+  static u64 hash(const Board&b,int d,int l){ u64 h=0x9E37+d*7+0*l; const u8*q=b.sq[d]+l*N; const u32*c=b.cs[d]+l*N; const int16_t*x=b.xs[d]+l*N; u64 a[14]={0}; memcpy(a,q,15); memcpy(a+2,c,60); memcpy(a+10,x,30); a[1]|=(u64)(l+1)<<56; for(int i=0;i<14;i++){u64 k=a[i]*0x87c37b91114253d5ull; k=k<<31|k>>33; k*=0x4cf5ad432745937full; h^=k; h=(h<<27|h>>37)*5+0x52dce729;} h^=h>>33; h*=0xff51afd7ed558ccdull; h^=h>>33; h*=0xc4ceb9fe1a85ec53ull; return h|1; }
+  void fetch(const Board&b,int id){ int d=id/N,l=id%N; u64 k=hash(b,d,l); E*e=&tab[(k>>20)&(TB-1)]; if(e->key!=k){ e->key=k; e->r.off=used; build(b,d,l); e->r.cnt=used-e->r.off; } b.lr[id]=e->r; }
+  void build(const Board&b,int d,int l){ const u8*q=b.sq[d]+l*N; const u32*cs=b.cs[d]+l*N; const int16_t*xs=b.xs[d]+l*N;
+    for(int s=0;s<N;s++){ if(s&&q[s-1])continue; int n=0,wm=1,fixed=0,cross=0,thr=0,tl=0,cols=0; u64 th=0; bool touch=false; int cl[7],cwx[7]; int c=s; while(c<N&&q[c]){fixed+=Board::val(q[c]);tl=q[c]&31;th+=BG.z[tl];thr++;c++;} touch=thr>0;
+      while(c<N&&n<7){ if(!(cs[c]&~1u))break; int i=l*N+c; cl[n]=LS[i];cwx[n]=0; if(xs[c]>=0){cwx[n]=WS[i];cross+=xs[c]*WS[i];touch=true;} cols|=1<<c; wm*=WS[i]; n++; c++; while(c<N&&q[c]){fixed+=Board::val(q[c]);tl=q[c]&31;th+=BG.z[tl];thr++;c++;touch=true;}
+        if(!touch||c-s<2)continue; GSlot&t=pool[used++]; memset(t.co,0,sizeof t.co); for(int j=0;j<n;j++){ int v=cl[j]*(wm+cwx[j]),y=j; while(y>0&&t.co[y-1]<v){t.co[y]=t.co[y-1];y--;} t.co[y]=v; } t.th=th;t.fixed=fixed;t.base=fixed*wm+cross+(n==7?cfg.bingo:0);t.cols=cols;t.s=s;t.e=c-1;t.n=n;t.wm=wm;t.thr=std::min(thr,2);t.tl=tl; } } }
+};
+static TLS LineCache LC;
 struct Sub{ u64 h; int lv; u8 n,bl,idx; int16_t v[8]; };
 static inline int dot8(const int16_t*a,const int16_t*b){ int v=0; for(int j=0;j<8;j++)v+=a[j]*b[j]; return v; }
 struct Slot{ int ub; u64 th; int fixed,cross; u8 d,L,s,e,n,wm; int16_t co[8]; };
@@ -138,16 +159,18 @@ struct Gen{
   bool bestOnly; Move best; std::vector<Move>*out; int exch;
   // subset table: idx = mixed radix over PLAYED counts; LVt[idx]= value of what is left
   // mode: bagAfter info. bag = tiles in bag before move; oppPts = opponent rack points when bag==0
+  int memoBag=-1,memoOpp=0; u32 memoEpoch=0;
   void subsets(const Rack&r,int bag,int oppPts){
+    exch=bag>=7; const int bk=bag>0; if(memoBag==bk&&memoEpoch==dataEpoch&&(bk||memoOpp==oppPts)&&!memcmp(r.c,R.c,32)&&r.n==R.n)return; memoBag=bk;memoOpp=oppPts;memoEpoch=dataEpoch;
     R=r; rackN=r.n; int p=1; for(int t=0;t<=cfg.A;t++){ place[t]=p; p*=r.c[t]+1; } nsub=p; for(int i=0;i<8;i++)sbn[i]=0; for(int i=0;i<8;i++)maxLA[i]=maxLB[i]=-(1<<28);
     u8 left[32]; memcpy(left,r.c,32); int used[32]={0}; int n=0; int lt[8],nl=0; for(int t=0;t<=cfg.A;t++)if(r.c[t])lt[nl++]=t;
     int rp=0; for(int t=0;t<=cfg.A;t++)rp+=r.c[t]*cfg.pts[t];
     for(int i=0;i<nsub;i++){
       int v; if(bag>0){ if(rackN-n<=6&&!LV.empty()){ u32 rk=0; int k=6-(rackN-n); for(int j=0;j<nl;j++)for(int z=left[lt[j]];z--;){rk+=CH[lt[j]+1+k][k+1];k++;} v=LV[rk]; } else v=0; } else v= n==rackN? 2*oppPts*UNIT : (n==0?-2*rp*UNIT-20*UNIT:-2*rp*UNIT-10*UNIT);
-      LVt[i]=v; subN[i]=n; if(n&&used[0]<2&&sbn[n]<72){ Sub&q=sb[n][sbn[n]++]; q.n=n;q.bl=used[0];q.idx=i;q.lv=v;q.h=0; memset(q.v,0,sizeof q.v); int k=0; for(int j=0;j<nl;j++){int t=lt[j]; if(!t)continue; for(int z=used[t];z--;){ int p=cfg.pts[t],y=k++; while(y>0&&q.v[y-1]<p){q.v[y]=q.v[y-1];y--;} q.v[y]=p; q.h+=BG.z[t]; } } if(used[0])q.v[k]=0; } {int*mm=used[0]?maxLB:maxLA; if(v>mm[n])mm[n]=v;}
+      LVt[i]=v; subN[i]=n; if(n&&sbn[n]<72){ Sub&q=sb[n][sbn[n]++]; q.n=n;q.bl=used[0];q.idx=i;q.lv=v;q.h=0; memset(q.v,0,sizeof q.v); int k=0; for(int j=0;j<nl;j++){int t=lt[j]; if(!t)continue; for(int z=used[t];z--;){ int p=cfg.pts[t],y=k++; while(y>0&&q.v[y-1]<p){q.v[y]=q.v[y-1];y--;} q.v[y]=p; q.h+=BG.z[t]; } }  } {int*mm=used[0]?maxLB:maxLA; if(v>mm[n])mm[n]=v;}
       for(int j=0;j<nl;j++){ int t=lt[j]; if(used[t]<r.c[t]){used[t]++;left[t]--;n++;rp-=cfg.pts[t];break;} left[t]+=used[t]; n-=used[t]; rp+=used[t]*cfg.pts[t]; used[t]=0; }
     }
-    exch=bag>=7; bgm=0; if(rackN==7){ if(r.c[0]>1)bgm=~0u; else { u64 h=0; for(int t=1;t<=cfg.A;t++)h+=BG.z[t]*r.c[t]; if(!r.c[0])bgm=BG.get(h); else for(int t=1;t<=cfg.A;t++)bgm|=BG.get(h+BG.z[t]); } }
+    for(int n=1;n<8;n++)std::sort(sb[n],sb[n]+sbn[n],[](const Sub&x,const Sub&y){return x.lv>y.lv;}); for(auto&x:lt1)for(int&y:x)y=UNSET; for(int n=1;n<8;n++){mxl_[n]=sbn[n]?sb[n][0].lv:-(1<<28); leaveThrough(0,n);} bgm=0; if(rackN==7){ if(r.c[0]>1)bgm=~0u; else { u64 h=0; for(int t=1;t<=cfg.A;t++)h+=BG.z[t]*r.c[t]; if(!r.c[0])bgm=BG.get(h); else for(int t=1;t<=cfg.A;t++)bgm|=BG.get(h+BG.z[t]); } }
   }
   int d,L,a,la; const u8*q; const u32*cs; const int16_t*xs; u8 strip[15]; int E; u32 lcs[N]; u32 rm; 
   inline void rec(int s,int e,int main,int wm,int cross,int np,int idx){
@@ -207,23 +230,33 @@ struct Gen{
         int16_t sco[8]={0},cu[8]={0}; int nu=0,s1,s2=0; for(int j=0;j<n;j++){ int v=cl[j]*(wm+cwx[j]); int y=j; while(y>0&&sco[y-1]<v){sco[y]=sco[y-1];y--;} sco[y]=v; if(mv[j]<top)s2+=v*mv[j]; else {y=nu++; while(y>0&&cu[y-1]<v){cu[y]=cu[y-1];y--;} cu[y]=v;} }
         s1=dot8(sco,ordT); s2+=dot8(cu,ordT); if(s2<s1)s1=s2; int ub=(fixed*wm+cross+s1+(n==7?cfg.bingo:0))*UNIT+lv; if(ub<=best.eq)continue;
         slots.emplace_back(); Slot&t=slots.back(); t.ub=ub;t.th=th;t.fixed=fixed;t.cross=cross;t.d=dd;t.L=l;t.s=s;t.e=c-1;t.n=n;t.wm=wm; memcpy(t.co,sco,sizeof t.co); } } }
-  void runFast(const Board&b){ slots.clear(); if(slots.capacity()<1500)slots.reserve(1500); int mxl[8],mxw[8]; for(int n=0;n<8;n++){ mxl[n]=mxw[n]=-(1<<28); for(int i=0;i<sbn[n];i++){ Sub&q2=sb[n][i]; if(q2.lv>mxl[n])mxl[n]=q2.lv; if(q2.lv>mxw[n]){ bool w=false; if(!q2.bl){u64 x=Anag::mix(q2.h); w=AN.may(x);} else for(int l=1;l<=cfg.A&&!w;l++)w=AN.may(Anag::mix(q2.h+BG.z[l])); if(w)mxw[n]=q2.lv; } } }
-    if(!b.tiles)addLine(b,0,7,mxl,mxw); else for(int dd=0;dd<2;dd++)for(int l=0;l<N;l++)addLine(b,dd,l,mxl,mxw);
-    auto less=[](const Slot&x,const Slot&y){return x.ub<y.ub;}; std::make_heap(slots.begin(),slots.end(),less); size_t left=slots.size();
-    while(left&&slots[0].ub>best.eq){ std::pop_heap(slots.begin(),slots.begin()+left,less); const Slot&t=slots[--left]; int base=(t.fixed*t.wm+t.cross+(t.n==7?cfg.bingo:0))*UNIT;
-      for(int i=0;i<sbn[t.n];i++){ const Sub&u=sb[t.n][i]; int v=dot8(t.co,u.v); if(base+v*UNIT+u.lv<=best.eq)continue;
-        if(!u.bl){ u64 x=Anag::mix(u.h+t.th); if(AN.may(x))words(b,t,u,x,0); } else for(int l=1;l<=cfg.A;l++){ u64 x=Anag::mix(u.h+t.th+BG.z[l]); if(AN.may(x))words(b,t,u,x,l); } } } }
-  void words(const Board&b,const Slot&t,const Sub&u,u64 x,int bl){ u32 r=AN.get(x); if(!r)return; int len=t.e-t.s+1; const u8*w=&AN.pool[r&0x7fffff]; const u8*qq=b.sq[t.d]+t.L*N; const u32*c2=b.cs[t.d]+t.L*N; const int16_t*x2=b.xs[t.d]+t.L*N;
+  int mxl_[8],lt1[27+5][8]; static const int UNSET=1<<30;
+  // best leave among n-tile plays that make a word with one board letter tl (0: with none)
+  int leaveThrough(int tl,int n){ int best_=-(1<<28); const u64 z=tl?BG.z[tl]:0; for(int i=0;i<sbn[n];i++){ const Sub&u=sb[n][i]; bool w=false; if(!u.bl)w=AN.may(Anag::mix(u.h+z)); else if(u.bl==1){for(int l=1;l<=cfg.A&&!w;l++)w=AN.may(Anag::mix(u.h+z+BG.z[l]));} else w=true; if(w){best_=u.lv;break;} } return lt1[tl][n]=best_; }
+  void runFast(const Board&b){ slots.clear(); if(slots.capacity()<1500)slots.reserve(1500); const int*mxl=mxl_,*mxw=lt1[0];
+    if(!b.tiles){ addLine(b,0,7,mxl,mxw); std::sort(slots.begin(),slots.end(),[](const Slot&x,const Slot&y){return x.ub>y.ub;}); for(const Slot&t:slots){ if(t.ub<=best.eq)break; GSlot g; memcpy(g.co,t.co,sizeof g.co); g.th=t.th;g.fixed=t.fixed;g.base=t.fixed*t.wm+t.cross+(t.n==7?cfg.bingo:0);g.s=t.s;g.e=t.e;g.n=t.n;g.wm=t.wm;g.thr=0; tryslot(b,g,t.d,t.L,t.ub); } return; }
+    LC.ready(); if(b.epoch!=LC.epoch){b.dirty=~0u;b.epoch=LC.epoch;} for(u32 m=b.dirty&0x3fffffff;m;m&=m-1)LC.fetch(b,__builtin_ctz(m)); b.dirty=0;
+    struct H{int ub;u32 id;}; static TLS H hp[4000]; int hn=0; const u32 allow=R.c[0]?~1u:rm; const bool full=allow==~1u;
+    for(int id=0;id<30;id++){ const LineRef r=b.lr[id]; if(!r.cnt)continue; const u32*c2=b.cs[id/N]+(id%N)*N; u32 ok=0; for(int c=0;c<N;c++)if(c2[c]&allow)ok|=1u<<c; const GSlot*g=&LC.pool[r.off]; const u32 no=~ok;
+      for(u32 k=0;k<r.cnt;k++){ const GSlot&t=g[k]; if((t.cols&no)||t.n>rackN)continue; int lv; if(t.thr==1){ lv=lt1[t.tl][t.n]; if(lv==UNSET)lv=leaveThrough(t.tl,t.n); } else lv=t.thr?mxl[t.n]:mxw[t.n]; int ub=(t.base+dot8(t.co,ordT))*UNIT+lv; if(ub<=best.eq)continue;  hp[hn++]={ub,(r.off+k)|(u32)id<<24}; if(hn==4000)hn--; } }
+    for(int pass=0;pass<3&&hn>8;pass++){ int m=0; for(int i=1;i<hn;i++)if(hp[i].ub>hp[m].ub)m=i; H h=hp[m]; hp[m]=hp[--hn]; const int before=best.eq; tryslot(b,LC.pool[h.id&0xffffff],(h.id>>24)/N,(h.id>>24)%N,h.ub); if(best.eq>before){int k=0; for(int i=0;i<hn;i++)if(hp[i].ub>best.eq)hp[k++]=hp[i]; hn=k;} }
+    auto less=[](const H&x,const H&y){return x.ub<y.ub;}; std::make_heap(hp,hp+hn,less);
+    while(hn&&hp[0].ub>best.eq){ H h=hp[0]; std::pop_heap(hp,hp+hn,less); hn--; const GSlot&t=LC.pool[h.id&0xffffff]; tryslot(b,t,(h.id>>24)/N,(h.id>>24)%N,h.ub); } }
+  void tryslot(const Board&b,const GSlot&t,int d_,int L_,int ub){ const int base=t.base*UNIT, room=base+dot8(t.co,ordT)*UNIT; for(int i=0;i<sbn[t.n];i++){ const Sub&u=sb[t.n][i]; if(room+u.lv<=best.eq)break; int v=dot8(t.co,u.v); if(base+v*UNIT+u.lv<=best.eq)continue;
+      if(!u.bl){ u64 x=Anag::mix(u.h+t.th); if(AN.may(x))words(b,t,d_,L_,u,x,0,0); } else if(u.bl==1){ for(int l=1;l<=cfg.A;l++){ u64 x=Anag::mix(u.h+t.th+BG.z[l]); if(AN.may(x))words(b,t,d_,L_,u,x,l,0); } }
+      else for(int l=1;l<=cfg.A;l++)for(int l2=l;l2<=cfg.A;l2++){ u64 x=Anag::mix(u.h+t.th+BG.z[l]+BG.z[l2]); if(AN.may(x))words(b,t,d_,L_,u,x,l,l2); } } }
+  void words(const Board&b,const GSlot&t,int d_,int L_,const Sub&u,u64 x,int bl,int bl2){ u32 r=AN.get(x); if(!r)return; int len=t.e-t.s+1; const u8*w=&AN.pool[r&0x7fffff]; const u8*qq=b.sq[d_]+L_*N; const u32*c2=b.cs[d_]+L_*N; const int16_t*x2=b.xs[d_]+L_*N;
     for(int k=r>>23;k--;w+=len){ bool ok=true; for(int i=0;i<len;i++){ u8 z=qq[t.s+i]; if(z?(z&31)!=w[i]:!(c2[t.s+i]>>w[i]&1)){ok=false;break;} } if(!ok)continue;
-      int bp=-1,bc=1<<20,mn=t.fixed,cr=0; for(int i=0;i<len;i++){ int c=t.s+i; if(qq[c])continue; int sqi=t.L*N+c, p=cfg.pts[w[i]]*LS[sqi]; mn+=p; if(x2[c]>=0)cr+=(x2[c]+p)*WS[sqi]; if(w[i]==bl){ int co=p*(t.wm+(x2[c]>=0?WS[sqi]:0)); if(co<bc){bc=co;bp=i;} } }
-      int sc=mn*t.wm+cr-(bl?bc:0)+(t.n==7?cfg.bingo:0), eq=sc*UNIT+u.lv; if(eq<=best.eq)continue; best.eq=eq;best.score=sc;best.type=0;best.dir=t.d;best.line=t.L;best.start=t.s;best.len=len;best.np=t.n;best.idx=u.idx; for(int i=0;i<len;i++)best.t[i]=qq[t.s+i]?0:(i==bp?w[i]|BLANK:w[i]); } }
+      int mn=t.fixed,cr=0; int cf[15]; for(int i=0;i<len;i++){ int c=t.s+i; cf[i]=1<<20; if(qq[c])continue; int sqi=L_*N+c, p=cfg.pts[w[i]]*LS[sqi]; mn+=p; if(x2[c]>=0)cr+=(x2[c]+p)*WS[sqi]; cf[i]=p*(t.wm+(x2[c]>=0?WS[sqi]:0)); }
+      int bp=-1,bp2=-1,off=0; for(int z=0;z<2;z++){ int l=z?bl2:bl; if(!l)break; int bc=1<<20,at=-1; for(int i=0;i<len;i++)if(w[i]==l&&i!=bp&&cf[i]<bc){bc=cf[i];at=i;} if(at<0){off=1<<20;break;} off+=bc; (z?bp2:bp)=at; }
+      if(off>=1<<20)continue; int sc=mn*t.wm+cr-off+(t.n==7?cfg.bingo:0), eq=sc*UNIT+u.lv; if(eq<=best.eq)continue; best.eq=eq;best.score=sc;best.type=0;best.dir=d_;best.line=L_;best.start=t.s;best.len=len;best.np=t.n;best.idx=u.idx; for(int i=0;i<len;i++)best.t[i]=qq[t.s+i]?0:(i==bp||i==bp2?w[i]|BLANK:w[i]); } }
   // After subsets(): run. bestOnly -> best (including exchange/pass), otherwise fills *o
   void run(const Board&b,std::vector<Move>*o){
     B=&b; out=o; bestOnly=!o; rm=0; for(int t=1;t<=cfg.A;t++)if(R.c[t])rm|=1u<<t;
     best.type=2; best.np=0; best.score=0; best.idx=0; best.len=0; best.dir=0; best.line=0; best.start=0; best.eq=LVt[0]- (exch?30*UNIT:0);
     if(bestOnly){ if(exch)for(int i=1;i<nsub;i++)if(LVt[i]>best.eq){best.eq=LVt[i];best.type=1;best.idx=i;best.np=subN[i];} }
     fullr=rm; int nt=0; for(int t=1;t<=cfg.A;t++)for(int j=0;j<R.c[t];j++){int v=cfg.pts[t],k=nt++; while(k>0&&tsort[k-1]<v){tsort[k]=tsort[k-1];k--;} tsort[k]=v;} for(int j=0;j<R.c[0];j++)tsort[nt++]=0; ntc=rackN; int natN=rackN-R.c[0];
-    if(!rackN)return; if(bestOnly&&R.c[0]<2&&!noFast){ memset(ordT,0,sizeof ordT); for(int i=0;i<nt;i++)ordT[i]=tsort[i]; runFast(b); if(best.type==1)thrown(best); return; }
+    if(!rackN)return; if(bestOnly&&!noFast){ memset(ordT,0,sizeof ordT); for(int i=0;i<nt;i++)ordT[i]=tsort[i]; runFast(b); if(best.type==1)thrown(best); return; }
     Anch an[600]; int na=0;
     if(!b.tiles){ an[na]={0,0,7,7,-1,7,0,~1u,G.root}; an[na].B=true; for(int&x:an[na].un)x=1<<30; na++; }
     else for(int dd=0;dd<2;dd++)for(int l=0;l<N;l++){ setLine(b,dd,l); int prev=-1; for(int c=0;c<N;c++){ if(q[c])continue; if(xs[c]>=0||(c&&q[c-1])||(c<N-1&&q[c+1])){ if(cs[c]&~1u){ a=c;la=prev; am=cs[c]&(R.c[0]?~1u:rm); u32 s0=G.root; int m0=0; E=c; 

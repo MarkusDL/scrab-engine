@@ -7,14 +7,21 @@ extern "C" __attribute__((import_module("env"),import_name("now"))) double js_no
 static u8 io[1<<20]; static Sim S; static Controller C; static Endgame EGm; static Pos P; static std::vector<int> ids; static std::vector<Sample> out_; static std::vector<Move> mv; static int solvedDepth,solvedFull;
 EX(io_ptr) u8*io_ptr(){return io;}
 EX(alloc) u8*alloc_(int n){return (u8*)malloc(n);} EX(release) void release_(u8*p){free(p);}
-EX(setup) void setup(const u8*w,int wn,const u8*l,int ln,const u8*t,int tn){ S.eg.tt.clear();S.memo.clear();EGm.tt.clear(); initBonus();initChoose();initZob(); std::vector<std::vector<u8>> ws; std::vector<u8> c; for(int i=0;i<=wn;i++){ u8 ch=i<wn?w[i]:'\n'; if(ch>='A'&&ch<='Z')ch+=32; if(ch>='a'&&ch<='z')c.push_back(ch-96); else { if(ch=='\n'&&c.size()>=2&&c.size()<=15)ws.push_back(c); if(ch=='\n')c.clear(); else if(ch!='\r')c.resize(99); } } G=Gaddag(); G.build(ws);
+EX(setup) void setup(const u8*w,int wn,const u8*l,int ln,const u8*t,int tn){ dataEpoch++; S.eg.tt.clear();S.memo.clear();EGm.tt.clear(); initBonus();initChoose();initZob(); std::vector<std::vector<u8>> ws; std::vector<u8> c; for(int i=0;i<=wn;i++){ u8 ch=i<wn?w[i]:'\n'; if(ch>='A'&&ch<='Z')ch+=32; if(ch>='a'&&ch<='z')c.push_back(ch-96); else { if(ch=='\n'&&c.size()>=2&&c.size()<=15)ws.push_back(c); if(ch=='\n')c.clear(); else if(ch!='\r')c.resize(99); } } G=Gaddag(); G.build(ws);
   if(ln){LV.resize(LVN);memcpy(LV.data(),l,std::min<size_t>(ln,LVN*2));} if(tn){WT.resize(tn/2);memcpy(WT.data(),t,tn);} }
 static void putMove(u8*o,const Move&m){ o[0]=m.type;o[1]=m.dir;o[2]=m.line;o[3]=m.start;o[4]=m.len;o[5]=m.np;memcpy(o+6,&m.score,2);memcpy(o+8,&m.eq,4);memcpy(o+12,m.t,15); }
 static Move getMove(const u8*o){ Move m;memset(&m,0,sizeof m); m.type=o[0];m.dir=o[1];m.line=o[2];m.start=o[3];m.len=o[4];m.np=o[5];memcpy(&m.score,o+6,2);memcpy(&m.eq,o+8,4);memcpy(m.t,o+12,15);return m; }
 // io: 0..224 board, 225..251 rack counts, 252 oppN, 253 zeros, 254 hasLast, 256 spread i32, 260 last move(27)
 EX(position) int position(double coreSec,int maxArms){ P=Pos(); memcpy(P.sq,io,NS); for(int t=0;t<27;t++){P.me.c[t]=io[225+t];P.me.n+=io[225+t];} P.oppN=io[252];P.zeros=io[253];P.hasLast=io[254]; int sp;memcpy(&sp,io+256,4);P.spread=sp; P.last=getMove(io+260); Rack u;P.unseen(u); for(int t=0;t<27;t++)if((int8_t)u.c[t]<0)return -1; S.set(P); C=Controller(); C.init(S,maxArms,coreSec); return C.arms.size(); }
 EX(bag) int bag_(){return S.bag;}
-EX(infer) double infer_(double ms,int seed,int maxN){ S.infer(ms,seed,maxN); return S.ess; }
+// Evidence is kept per viewpoint (0 the engine reading the person, 1 hints reading the engine). Analysing the same turn twice must not count twice.
+struct View{ Sim::Skill sk; std::vector<std::pair<u32,float>> pv; int pk=0; float pt[32][8]; int turn=-9; };
+static View before[2],after[2];
+static void load(const View&v){ S.skill=v.sk;S.prev=v.pv;S.prevK=v.pk;memcpy(S.prevTile,v.pt,sizeof v.pt); } static void save(View&v,int turn){ v.sk=S.skill;v.pv=S.prev;v.pk=S.prevK;memcpy(v.pt,S.prevTile,sizeof v.pt);v.turn=turn; }
+EX(newgame) void newgame(){ for(int i=0;i<2;i++){ load(after[i]); S.newGame(); save(after[i],-9); before[i]=after[i]; } }
+EX(infer) double infer_(double ms,int seed,int maxN,int view,int turn){ View&a=after[view],&b=before[view]; if(a.turn!=turn){ b=a; if(turn!=a.turn+2){b.pk=0;b.pv.clear();} } load(b); S.infer(ms,seed,maxN); save(a,turn); return S.ess; }
+EX(getskill) void getskill(int view){ float*f=(float*)io; for(int i=0;i<Sim::NK;i++)f[i]=after[view].sk.p[i]; }
+EX(setskill) void setskill(int view){ const float*f=(const float*)io; for(int i=0;i<Sim::NK;i++)after[view].sk.p[i]=before[view].sk.p[i]=f[i]; }
 // chance the opponent holds at least one / expected number of each tile
 EX(beliefs) void beliefs(int n){ float*f=(float*)io; for(int i=0;i<54;i++)f[i]=0; for(int i=0;i<n;i++){S.deal(i*7919+5);for(int t=0;t<27;t++){f[t]+=S.sopp.c[t]>0;f[27+t]+=S.sopp.c[t];}} for(int i=0;i<54;i++)f[i]/=n; }
 EX(batch) int batch(int nIds,int level,double seed,int cnt){ const u16*q=(u16*)io; mv.clear(); for(int i=0;i<nIds;i++)mv.push_back(C.arms[q[i]].m); runBatch(S,mv,level,(u64)seed,cnt,out_); memcpy(io,out_.data(),out_.size()*sizeof(Sample)); return out_.size()*sizeof(Sample); }

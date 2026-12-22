@@ -33,7 +33,7 @@ int main(int c,char**v){ // words out init(or -) seconds...
     std::vector<int16_t> L(LVN,0); int tt[6]; double tot=0,low=0; long nl=0;
     auto rec=[&](auto&&self,int k,int from)->void{ if(k){ u32 r=leaveRank(q); double p=0; for(int i=0;i<k;i++){p+=s1[tt[i]]; for(int j=i+1;j<k;j++){p+=s2[tt[i]*M+tt[j]]; for(int h=j+1;h<k;h++)p+=0.8*s3[(tt[i]*M+tt[j])*M+tt[h]];}} double K=k<=3?5:35; double w=n[r]/(n[r]+K); double x=w*(f[r]-mean)+(1-w)*p; x=std::max(-100.0,std::min(120.0,x)); L[r]=(int16_t)lrint(x*256); tot+=n[r];nl++;low+=n[r]<10; }
       if(k<6)for(int t=from;t<M;t++)if(q[t]<cfg.count[t]){q[t]++;tt[k]=t;self(self,k+1,t);q[t]--;} }; rec(rec,0,0);
-    LV=L; for(int i=0;i<101;i++){long nn=bn[0][i]+bn[1][i]; if(nn>50)base[i]=(bs[0][i]+bs[1][i])/nn;} haveBase=true;
+    LV=L; dataEpoch++; for(int i=0;i<101;i++){long nn=bn[0][i]+bn[1][i]; if(nn>50)base[i]=(bs[0][i]+bs[1][i])/nn;} haveBase=true;
     FILE*o=fopen(v[2],"wb"); fwrite(L.data(),2,LVN,o); fclose(o);
     auto pr=[&](const char*s){u8 q2[32]={0}; for(const char*p=s;*p;p++)q2[*p=='?'?0:*p-64]++; printf(" %s=%.1f(%u)",s,leaveVal(q2)/256.0,n[leaveRank(q2)]);};
     printf("gen %d %ld racks mean %.1f avg-n %.0f low %.2f |",g-3,rk[0]+rk[1],mean,tot/nl,low/nl); for(auto s:{"?","S","Z","Q","QU","E","V","II","AEINST","?S","ERS","UVW","EIRSTZ"})pr(s); puts(""); fflush(stdout); } }
