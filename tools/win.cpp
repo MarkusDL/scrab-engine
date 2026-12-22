@@ -1,0 +1,11 @@
+// Builds the win-probability table from self-play
+#include "../src/common.hpp"
+#include <chrono>
+double nowMs(){return std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();}
+int main(int c,char**v){ initBonus();initChoose();initZob(); loadWords(v[1]);loadLeaves(v[2]); double until=nowMs()+atof(v[4])*1000; static double H[101][1401]; static Gen gg; Rng r(4242); long games=0; double firstw=0;
+ while(nowMs()<until){ Board b;b.clear();u8 bag[100];int bn=0; for(int t=0;t<=26;t++)for(int i=0;i<cfg.count[t];i++)bag[bn++]=t; for(int i=99;i>0;i--)std::swap(bag[i],bag[r.below(i+1)]); Rack k[2];for(int p=0;p<2;p++)for(int i=0;i<7;i++)k[p].add(bag[--bn]); int sc[2]={0,0}; double lv[2]={0,0}; struct Rec{int u,turn;double s;}; std::vector<Rec> rc;
+  for(int turn=0,z=0;;turn^=1){ if(bn)rc.push_back({bn+7,turn,sc[turn]-sc[!turn]+lv[turn]-lv[!turn]}); gg.subsets(k[turn],bn,rackPts(k[!turn]));gg.run(b,0);Move&m=gg.best;b.place(m);sc[turn]+=m.score;takeTiles(k[turn],m); lv[turn]=bn&&k[turn].n<=6?leaveVal(k[turn].c)/256.0:0; while(k[turn].n<7&&bn)k[turn].add(bag[--bn]); if(m.type==1)for(int i=0;i<m.np;i++){bag[bn++]=m.t[i];std::swap(bag[bn-1],bag[r.below(bn)]);} z=m.type==0?0:z+1; if(!k[turn].n){sc[turn]+=2*rackPts(k[!turn]);break;} if(z>=(bn?6:2)){sc[0]-=rackPts(k[0]);sc[1]-=rackPts(k[1]);break;} }
+  for(auto&x:rc){ int d=lrint(sc[x.turn]-sc[!x.turn]-x.s); d=std::max(-700,std::min(700,d)); H[x.u][d+700]++; } firstw+=sc[0]>sc[1]?1:sc[0]==sc[1]?.5:0; games++; }
+ std::vector<u16> W(101*601); for(int u=0;u<=100;u++){ std::vector<double> h(1401,0); double band=u<20?0.6:1.5; for(int w=std::max(8,u-6);w<=std::min(93,u+6);w++){double g=exp(-.5*(w-u)*(w-u)/band/band); for(int d=0;d<1401;d++)h[d]+=H[w][d]*g;} std::vector<double> h2(1401,0); double tot=0; for(int d=0;d<1401;d++){for(int e=-9;e<=9;e++)if(d+e>=0&&d+e<1401)h2[d]+=h[d+e]*exp(-e*e/18.0);tot+=h2[d];}
+   for(int s=-300;s<=300;s++){ double w=0; for(int d=0;d<1401;d++){int f=s+d-700; w+=h2[d]*(f>0?1:f==0?.5:0);} W[u*601+s+300]=tot?lrint(65535*w/tot):32768; } }
+ FILE*o=fopen(v[3],"wb");fwrite(W.data(),2,W.size(),o);fclose(o); printf("games %ld first-player win %.3f\n",games,firstw/games); for(int u:{8,10,15,30,50,80,93}){printf("u%d:",u);for(int s:{-100,-50,-20,0,20,50,100})printf(" %.3f",W[u*601+s+300]/65535.);puts("");} }

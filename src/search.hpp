@@ -1,0 +1,115 @@
+// Search: win model, endgame solver, opponent-rack inference, rollouts, controller.
+#pragma once
+#include "engine.hpp"
+static const int WS_=300; static std::vector<u16> WT; // win table [unseen 0..100][spread+300], mover to act, 0..65535
+static float winP(int unseen,float s){ if(WT.empty()){ return 1/(1+std::exp(-s/(8+6*std::sqrt((float)unseen)*.7f))); } unseen=std::min(unseen,100); s=std::max(-299.f,std::min(298.99f,s)); int i=(int)std::floor(s); float f=s-i; const u16*w=&WT[unseen*(2*WS_+1)+i+WS_]; return (w[0]*(1-f)+w[1]*f)/65535.f; }
+
+struct Pos{ u8 sq[NS]; Rack me; int oppN=7, spread=0, zeros=0; // spread from the mover's side
+  bool hasLast=false; Move last; // opponent's previous move
+  void unseen(Rack&u)const{ u=Rack(); for(int t=0;t<=cfg.A;t++){u.c[t]=cfg.count[t]-me.c[t];} for(int i=0;i<NS;i++)if(sq[i])u.c[sq[i]&BLANK?0:sq[i]]--; for(int t=0;t<=cfg.A;t++)u.n+=(int8_t)u.c[t]; } };
+
+// ---------- endgame: perfect information alpha-beta ----------
+struct TTE{ u64 key; u32 mv; int16_t v; int8_t depth; u8 fl; }; // fl: 0 exact 1 lower 2 upper ; +4 horizon was hit
+struct Endgame{
+  std::vector<TTE> tt; std::vector<std::vector<Move>> ml; long nodes=0; double deadline=0; long nodeLimit=0; bool abort_=false,horizon=false; int width=0; Gen g; int depthDone=0; bool solved=false; std::vector<std::pair<int,Move>> rootv,byDepth;
+  void init(int bits){ tt.assign((size_t)1<<bits,TTE{0,0,0,-1,0}); ml.resize(48); }
+  static u32 mh(const Move&m){ u32 h=m.type*7+m.dir+m.line*31+m.start*997; for(int i=0;i<m.len;i++)h=h*131+m.t[i]; return h|1; }
+  static u64 rh(const Rack&r,int s){ u64 h=0; for(int t=0;t<=cfg.A;t++)if(r.c[t])h^=ZR[s][t][r.c[t]]; return h; }
+  int playout(const Board&b0,const Rack&a,const Rack&o,bool passed){ // greedy to the end; mover's final spread change
+    Board b=b0; Rack r[2]={a,o}; int s=0,sg=1,turn=0; bool ps=passed; for(int i=0;i<40;i++){ g.subsets(r[turn],0,rackPts(r[!turn])); g.run(b,0); if(g.best.type){ if(ps)return s+sg*(rackPts(r[!turn])-rackPts(r[turn])); ps=true; } else { ps=false; s+=sg*g.best.score; takeTiles(r[turn],g.best); if(!r[turn].n)return s+sg*2*rackPts(r[!turn]); b.place(g.best);} turn^=1; sg=-sg; } return s; }
+  int nega(const Board&b,const Rack&me,const Rack&op,int depth,int al,int be,bool passed,int ply){
+    if(((++nodes)&31)==0&&deadline&&nowMs()>deadline)abort_=true; if(nodeLimit&&nodes>nodeLimit)abort_=true; if(abort_)return 0;
+    if(depth==0||ply>44){ horizon=true; return playout(b,me,op,passed); }
+    u64 key=b.hash^rh(me,0)^rh(op,1)^(passed?ZS[0]:0)^ZS[1]; TTE&e=tt[key&(tt.size()-1)]; u32 hm=0;
+    if(e.key==key){ hm=e.mv; if(e.depth>=depth||(e.depth>=0&&!(e.fl&4))){ int f=e.fl&3; if(f==0||(f==1&&e.v>=be)||(f==2&&e.v<=al)){ if(e.fl&4)horizon=true; return e.v; } } }
+    bool hsave=horizon; horizon=false; auto&v=ml[ply]; v.clear(); int opp=rackPts(op); g.subsets(me,0,opp); g.run(b,&v); if(v.size()>1)v.back().eq=-(1<<27);
+    for(auto&m:v)if(hm&&mh(m)==hm)m.eq+=1<<28; int cnt=v.size(); if(width&&cnt>width){ std::partial_sort(v.begin(),v.begin()+width,v.end(),[](const Move&x,const Move&y){return x.eq>y.eq;}); cnt=width; } else std::sort(v.begin(),v.end(),[](const Move&x,const Move&y){return x.eq>y.eq;});
+    int bestv=-30000,a0=al; u32 bm=0;
+    for(int i=0;i<cnt;i++){ Move m=v[i]; int s;
+      if(m.type==2){ if(passed)s=opp-rackPts(me); else { s=-nega(b,op,me,depth-1,-be,-al,true,ply+1); } }
+      else { Rack r=me; takeTiles(r,m); if(!r.n)s=m.score+2*opp; else { Board nb=b; nb.place(m); if(i==0)s=m.score-nega(nb,op,r,depth-1,m.score-be,m.score-al,false,ply+1); else { s=m.score-nega(nb,op,r,depth-1,m.score-al-1,m.score-al,false,ply+1); if(!abort_&&s>al&&s<be)s=m.score-nega(nb,op,r,depth-1,m.score-be,m.score-al,false,ply+1);} } }
+      if(abort_)return 0; if(s>bestv){bestv=s;bm=mh(m);} if(s>al)al=s; if(al>=be)break; }
+    if(width&&cnt<(int)v.size())horizon=true;
+    e.key=key;e.mv=bm;e.v=bestv;e.depth=depth;e.fl=(bestv<=a0?2:bestv>=be?1:0)|(horizon?4:0); horizon|=hsave; return bestv; }
+  // iterative deepening at the root; returns best move with final spread change
+  int solve(const Board&b,const Rack&me,const Rack&op,bool passed,double ms,Move&bestm,int maxDepth=30,int part=0,int parts=1){
+    nodes=0;abort_=false;nodeLimit=0;width=0;deadline=ms>0?nowMs()+ms:0; solved=false;depthDone=0; std::vector<Move> v; int opp=rackPts(op); g.subsets(me,0,opp); g.run(b,&v); if(v.size()>1)v.back().eq=-(1<<27);
+    std::sort(v.begin(),v.end(),[](const Move&x,const Move&y){return x.eq>y.eq;}); if(parts>1){ std::vector<Move> w; for(size_t i=part;i<v.size();i+=parts)w.push_back(v[i]); v=w; } std::vector<std::pair<int,Move>> cur; int bv=-30000; rootv.clear(); byDepth.clear(); if(v.empty()){solved=true;bestm.type=2;return bv;} bestm=v[0];
+    for(int d=1;d<=maxDepth;d++){ horizon=false; int al=-30000; cur.clear(); int cb=-30000; Move cm=v[0];
+      for(size_t i=0;i<v.size();i++){ Move&m=v[i]; int s; if(m.type==2){ s=passed?opp-rackPts(me):-nega(b,op,me,d-1,-30000,-al,true,1); }
+        else { Rack r=me; takeTiles(r,m); if(!r.n)s=m.score+2*opp; else { Board nb=b; nb.place(m); if(i<1)s=m.score-nega(nb,op,r,d-1,-30000,30000,false,1); else { s=m.score-nega(nb,op,r,d-1,m.score-al-1,m.score-al,false,1); if(!abort_&&s>al)s=m.score-nega(nb,op,r,d-1,-30000,m.score-al,false,1);} } }
+        if(abort_)break; cur.push_back({s,m}); if(s>al)al=s; if(s>cb){cb=s;cm=m;} }
+      if(abort_){ if(cb>-30000&&cur.size()>=1&&cur[0].first<cb&&d>1){bestm=cm;bv=cb;} break; }
+      bestm=cm;bv=cb;depthDone=d;byDepth.push_back({cb,cm}); std::stable_sort(cur.begin(),cur.end(),[](auto&x,auto&y){return x.first>y.first;}); rootv=cur; for(size_t i=0;i<v.size();i++)v[i]=cur[i].second; if(!horizon){solved=true;break;} }
+    return bv; }
+  int quick(const Board&b,const Rack&me,const Rack&op,bool passed,int depth,int w,long lim){ nodes=0;abort_=false;deadline=0;nodeLimit=0;width=w; int v=0; for(int d=1;d<=depth;d++){horizon=false; int x=nega(b,me,op,d,-30000,30000,passed,0); if(abort_)break; v=x; nodeLimit=lim; if(!horizon)break;} abort_=false; nodeLimit=0; return v; }
+};
+
+// ---------- simulation ----------
+struct Arm{ Move m; std::vector<float> u; double su=0,ssp=0,sopp=0,sown=0; bool alive=true; float prior=0; };
+struct Sample{ float u; float sp,opp,own; };
+struct Sim{
+  Pos p; Board b0; Rack un; int bag=0; Endgame eg; Gen g; int plies=2; int egDepth=0,egWidth=8; long egNodes=0; bool useInfer=true;
+  struct Part{ u8 t[7]; }; std::vector<Part> parts; std::vector<float> cum; int partN=0; double ess=0;
+  std::vector<std::pair<u64,int>> memo; long memoHit=0,memoMiss=0;
+  void set(const Pos&q){ p=q; b0.clear(); memcpy(b0.sq[0],p.sq,NS); b0.rebuild(); p.unseen(un); bag=std::max(0,un.n-p.oppN); parts.clear();cum.clear();partN=0; if(eg.tt.empty())eg.init(17); if(memo.empty())memo.assign(1<<16,{0,0}); }
+  // Bayesian inference of what the opponent kept, from how good their last play would be with each holding
+  void infer(double ms,u64 seed,int maxN=4000,double tau=5){
+    if(!useInfer||!p.hasLast||p.last.type==2||bag==0)return; int k=p.oppN-(p.last.np); if(p.last.type==0)k=7-p.last.np; else k=7-p.last.np; if(k<=0||k>6)return;
+    Board b; b.clear(); memcpy(b.sq[0],p.sq,NS); Rack played; if(p.last.type==0){ const Move&m=p.last; for(int i=0;i<m.len;i++)if(m.t[i]){int c=m.start+i; b.sq[0][m.dir?c*N+m.line:m.line*N+c]=0; played.add(m.t[i]&BLANK?0:m.t[i]);} } b.rebuild();
+    int bagB=p.last.type==0?un.n+played.n-7:un.n-7; Rng r(seed); u8 a[100]; int n=0; for(int t=0;t<=cfg.A;t++)for(int j=0;j<un.c[t];j++)a[n++]=t; double end=nowMs()+ms, tot=0,tot2=0; 
+    for(int it=0;it<maxN&&((it&7)||nowMs()<end);it++){ int need=p.last.type==0?k:7; for(int i=0;i<need;i++)std::swap(a[i],a[i+r.below(n-i)]); Rack q=played; for(int i=0;i<need;i++)q.add(a[i]); g.subsets(q,bagB,0); g.run(b,0); int e; Part pt; 
+      if(p.last.type==0){ Rack lv; for(int i=0;i<k;i++){lv.add(a[i]);pt.t[i]=a[i];} e=p.last.score*UNIT+leaveVal(lv.c); }
+      else { e=-(1<<28); int bi=0; for(int i=0;i<g.nsub;i++)if(g.subN[i]==p.last.np&&g.LVt[i]>e){e=g.LVt[i];bi=i;} int z=0; for(int t=0;t<=cfg.A;t++){ int th=bi/g.place[t]%(q.c[t]+1); for(int j=0;j<q.c[t]-th;j++)pt.t[z++]=t; } }
+      double gap=std::max(0,g.best.eq-e)/(double)UNIT; double w=std::exp(-gap/tau)+0.004; tot+=w;tot2+=w*w; parts.push_back(pt);cum.push_back(tot); }
+    partN=k; ess=tot2>0?tot*tot/tot2:0; if(parts.size()<40){parts.clear();cum.clear();partN=0;} }
+  u8 sbag[100]; int sbn=0; Rack sopp;
+  void deal(u64 seed){ Rng r(seed); Rack rem=un; sopp=Rack(); if(partN){ double x=r.unit()*cum.back(); size_t i=std::lower_bound(cum.begin(),cum.end(),(float)x)-cum.begin(); if(i>=parts.size())i=parts.size()-1; for(int j=0;j<partN&&sopp.n<p.oppN;j++){sopp.add(parts[i].t[j]);rem.sub(parts[i].t[j]);} }
+    sbn=0; for(int t=0;t<=cfg.A;t++)for(int j=0;j<rem.c[t];j++)sbag[sbn++]=t; for(int i=sbn-1;i>0;i--)std::swap(sbag[i],sbag[r.below(i+1)]); while(sopp.n<p.oppN&&sbn)sopp.add(sbag[--sbn]); }
+  Sample roll(const Move&m,const Board&after,u64 seed){
+    Rng r(seed^0x55); u8 bg[100]; int bn=sbn; memcpy(bg,sbag,sbn); Rack k[2]={p.me,sopp}; Board b=after; int sp=p.spread, turn=0; int zeros=p.zeros; Sample o{0,0,0,0}; int lv[2]={0,0};
+    auto finish=[&](int s){ o.sp=s; o.u=(s>0?1.f:s==0?.5f:0.f)+s*0.00004f; return o; };
+    const Move*cm=&m; 
+    for(int ply=0;;ply++){
+      // apply *cm for player turn
+      int sg=turn?-1:1; if(ply)if(cm->type==0)b.place(*cm); sp+=sg*cm->score; if(ply==1)o.opp=cm->score; if(ply==2)o.own=cm->score; takeTiles(k[turn],*cm); zeros=cm->type==0?0:zeros+1;
+      if(!k[turn].n&&!bn)return finish(sp+sg*2*rackPts(k[!turn])); lv[turn]=bn>0&&k[turn].n<=6?leaveVal(k[turn].c):0; int ex=cm->type==1?cm->np:0; while(k[turn].n<7&&bn)k[turn].add(bg[--bn]); for(int i=0;i<ex;i++){bg[bn++]=cm->t[i];std::swap(bg[bn-1],bg[r.below(bn)]);}
+      if(zeros>=6)return finish(sp-rackPts(k[0])+rackPts(k[1])); turn^=1; sg=-sg;
+      if(!bn){ int v; if(egDepth){ u64 key=b.hash^Endgame::rh(k[turn],0)^Endgame::rh(k[!turn],1)^(zeros?ZS[0]:0)^(egDepth*0x9E3779B97F4A7C15ull); auto&e=memo[key&(memo.size()-1)]; if(e.first==key){v=e.second;memoHit++;} else { v=eg.quick(b,k[turn],k[!turn],zeros>0,egDepth,egWidth,egNodes); e={key,v}; memoMiss++; } } else v=eg.playout(b,k[turn],k[!turn],zeros>0); return finish(sp+sg*v); }
+      if(ply>=plies&&bn>=7){ float s=sg*sp+(lv[turn]-lv[!turn])/(float)UNIT; float w=winP(bn+7,s); o.u=turn?1-w:w; o.sp=sg*s; o.u+=o.sp*0.00004f; return o; }
+      g.subsets(k[turn],bn,0); g.run(b,0); cm=&g.best; } }
+};
+
+// ---------- controller: decides which candidates get more simulations, and how deep ----------
+// Level 0 looks at every candidate shallowly. Each further level keeps the survivors, searches them deeper and
+// uses the previous level's estimate as its prior, so depth refines a verdict instead of restarting it.
+struct Controller{
+  std::vector<Arm> arms; int n=0; int bag=0; int level=0,maxLevel=0; double z=3.0,n0=60; bool done=false; long totalSims=0; int deepest=0;
+  static int levels(int bag,double coreSec){ if(bag<=2)return 5; if(bag<=4)return 3; if(bag<=7)return 2; return coreSec<12?0:coreSec<60?1:coreSec<200?2:3; }
+  void init(Sim&s,int maxArms,double coreSec=0){ arms.clear(); n=0;level=0;done=false;totalSims=0; bag=s.bag; std::vector<Move> v; s.g.subsets(s.p.me,s.bag,rackPts(s.un)); s.g.run(s.b0,&v); std::sort(v.begin(),v.end(),[](const Move&a,const Move&b){return a.eq>b.eq;});
+    int cap=maxArms+(bag<=7?30:0), ex=0; int top=v[0].eq; for(auto&m:v){ if((int)arms.size()>=cap)break; if(m.type==1&&++ex>8)continue; if(m.type==2&&bag>2&&v.size()>1)continue; if(arms.size()>=12&&bag>7&&top-m.eq>30*UNIT)break; arms.push_back({m,{}}); }
+    if(bag<=2)for(auto&m:v)if(m.type==2){bool h=false; for(auto&a:arms)h|=a.m.type==2; if(!h)arms.push_back({m,{}});} maxLevel=levels(bag,coreSec); n0=bag>7?60:bag>2?12:3; for(auto&a:arms)a.prior=priorOf(s,a.m); if(arms.size()<2)done=true; }
+  static float priorOf(Sim&s,const Move&m){ float e=s.p.spread+m.eq/(float)UNIT; return 1-winP(s.un.n,-e)+e*0.00004f; }
+  double score(const Arm&a)const{ return (a.su+n0*a.prior)/(n+n0); }
+  void add(int cnt,const std::vector<int>&ids,const Sample*r){ for(size_t j=0;j<ids.size();j++){ Arm&a=arms[ids[j]]; if(!a.alive)continue; for(int i=0;i<cnt;i++){ const Sample&x=r[j*cnt+i]; a.u.push_back(x.u); a.su+=x.u; a.ssp+=x.sp; a.sopp+=x.opp; a.sown+=x.own; } } n+=cnt; totalSims+=cnt*(long)ids.size(); }
+  int leader(){ int b=0; double bv=-9; for(size_t i=0;i<arms.size();i++)if(arms[i].alive&&score(arms[i])>bv){bv=score(arms[i]);b=i;} return b; }
+  int best(){return leader();}
+  // frac: share of the time budget already used
+  void prune(double frac){ if(n<(bag>7?12:24))return; int b=leader(),left=0; bool close=true; const bool mid=bag>7, deeper=mid&&level<maxLevel;
+    for(size_t i=0;i<arms.size();i++){ Arm&a=arms[i]; if(!a.alive||(int)i==b)continue; double s=0,ss=0; const float*x=arms[b].u.data(),*y=a.u.data(); for(int j=0;j<n;j++){double d=x[j]-y[j];s+=d;ss+=d*d;} double m0=s/n, var=(ss-n*m0*m0+(mid?20*0.09:0))/(n+(mid?20:0)), mean=(s+n0*(arms[b].prior-a.prior))/(n+n0), se=std::sqrt(std::max(var,1e-9)/(n+(level?0:n0)));
+      if(mean>(mid?2.4:z)*se+(deeper?0.010:0.0005))a.alive=false; else {left++; if(mean+2*se>0.0015)close=false;} }
+    if(!left){done=true;return;}
+    if(level>=maxLevel){ if(close&&n>=400)done=true; return; }
+    if(mid?(frac>(level+1.0)/(maxLevel+1)||(close&&n>=2000)):(n>=(level?160:240)||(close&&n>=100)))nextLevel(); }
+  void nextLevel(){ level++; std::vector<int> o; for(size_t i=0;i<arms.size();i++)if(arms[i].alive)o.push_back(i); std::sort(o.begin(),o.end(),[&](int a,int b){return score(arms[a])>score(arms[b]);}); static const size_t K[6]={0,14,8,6,5,4}; for(size_t i=K[level];i<o.size();i++)arms[o[i]].alive=false; if(o.size()<2){done=true;return;}
+    for(auto&a:arms)if(a.alive){ a.prior=score(a); a.u.clear(); a.su=a.ssp=a.sopp=a.sown=0; } n=0; n0=bag>7?500:15; }
+  static void levelParams(Sim&s,int level){ static const int P[4]={2,4,7,100},D[6]={1,2,3,5,7,10},W[6]={8,10,12,16,20,30}; static const long L[6]={300,800,2000,5000,12000,30000}; s.plies=s.bag>7?P[std::min(level,3)]:100; if(s.bag>7){s.egDepth=0;return;} s.egDepth=D[level];s.egWidth=W[level];s.egNodes=L[level]; }
+};
+static void runBatch(Sim&s,const std::vector<Move>&ms,int level,u64 seed,int cnt,std::vector<Sample>&out){ // seeds consecutive
+  Controller::levelParams(s,level); static std::vector<Board> bs; bs.assign(ms.size(),s.b0); for(size_t j=0;j<ms.size();j++)if(ms[j].type==0)bs[j].place(ms[j]); out.resize(cnt*ms.size()); for(int i=0;i<cnt;i++){ u64 sd=(seed+i)*0x9E3779B97F4A7C15ull^0xABCDEF; s.deal(sd); for(size_t j=0;j<ms.size();j++)out[j*cnt+i]=s.roll(ms[j],bs[j],sd); } }
+// single threaded convenience used in native matches
+struct Player{ Sim s; Controller c; Endgame eg; bool infer=true; int maxArms=40; int forceLevel=-1; double inferFrac=0.12; long sims=0; int egSolved=0,egTotal=0;
+  Move think(const Pos&p,double ms,u64 seed){ double t0=nowMs(); s.useInfer=infer; s.set(p); if(s.bag==0){ if(eg.tt.empty())eg.init(18); Move m; eg.solve(s.b0,p.me,s.un,p.zeros>0,ms,m); egTotal++;egSolved+=eg.solved; return m; }
+    c.init(s,maxArms,ms/1000); if(forceLevel>=0&&s.bag>7)c.maxLevel=forceLevel; if(c.done)return c.arms[0].m; s.infer(ms*inferFrac,seed); std::vector<Sample> o; int cnt=16; u64 sd=seed*1000003;
+    while(!c.done&&nowMs()-t0<ms){ std::vector<int> ids; std::vector<Move> mv; for(size_t i=0;i<c.arms.size();i++)if(c.arms[i].alive){ids.push_back(i);mv.push_back(c.arms[i].m);} int k=std::max(4,std::min(64,(int)(600/ids.size()))); if(s.bag<=7)k=c.level?2:8; runBatch(s,mv,c.level,sd,k,o); sd+=k; c.add(k,ids,o.data()); c.prune((nowMs()-t0)/ms); }
+    sims+=c.totalSims; return c.arms[c.best()].m; } };

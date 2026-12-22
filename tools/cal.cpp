@@ -1,0 +1,10 @@
+#include "../src/common.hpp"
+#include "../src/search.hpp"
+#include <chrono>
+double nowMs(){return std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();}
+int main(int c,char**v){ initBonus();initChoose();initZob(); loadWords(v[1]);loadLeaves(v[2]); std::string s; readFile(v[3],s); WT.resize(s.size()/2); memcpy(WT.data(),s.data(),s.size()); static Sim S; Rng r(11); static double A[3][8]={},B[3][8]={},PR[3]={}; int cnt[3]={0};
+ double end=nowMs()+90000; static double gapS[8]={},gapN=0; 
+ while(nowMs()<end){ Board b;b.clear();u8 bag[100];int bn=0;for(int t=0;t<=26;t++)for(int i=0;i<cfg.count[t];i++)bag[bn++]=t;for(int i=99;i>0;i--)std::swap(bag[i],bag[r.below(i+1)]);Rack k[2];for(int p=0;p<2;p++)for(int i=0;i<7;i++)k[p].add(bag[--bn]); int sc[2]={0,0}; int stop=r.below(18);
+  for(int turn=0,z=0,n=0;z<2;turn^=1,n++){ static Gen gg; if(n==stop&&bn){ Pos p; memcpy(p.sq,b.sq[0],NS);p.me=k[turn];p.oppN=k[!turn].n;p.spread=sc[turn]-sc[!turn]; S.set(p); std::vector<Move> all; gg.subsets(p.me,bn,0); gg.run(b,&all); std::sort(all.begin(),all.end(),[](const Move&a,const Move&b){return a.eq>b.eq;}); Move m=all[0]; Board nb=b; nb.place(m); int ph=bn>50?0:bn>20?1:2; int pl[8]={0,1,2,3,4,5,8,100}; for(int i=0;i<60;i++){ S.deal(r.next()); u64 sd=r.next(); for(int q=0;q<8;q++){S.plies=pl[q]; Sample x=S.roll(m,nb,sd); A[ph][q]+=x.u-x.sp*0.00004;B[ph][q]+=x.sp;} } PR[ph]+=1-winP(S.un.n,-(p.spread+m.eq/256.f)); cnt[ph]++; break; }
+   gg.subsets(k[turn],bn,rackPts(k[!turn]));gg.run(b,0);Move m=gg.best;b.place(m);sc[turn]+=m.score;takeTiles(k[turn],m);while(k[turn].n<7&&bn)k[turn].add(bag[--bn]);if(m.type==1)for(int i=0;i<m.np;i++){bag[bn++]=m.t[i];std::swap(bag[bn-1],bag[r.below(bn)]);}z=m.type==0?0:z+1;if(!k[turn].n)break;} }
+ for(int p=0;p<3;p++){ printf("phase %d n %d prior %.3f | plies 0,1,2,3,4,5,8,end win:",p,cnt[p],PR[p]/cnt[p]); for(int q=0;q<8;q++)printf(" %.3f",A[p][q]/cnt[p]/60); printf(" | spread:"); for(int q=0;q<8;q++)printf(" %.1f",B[p][q]/cnt[p]/60); puts(""); } }

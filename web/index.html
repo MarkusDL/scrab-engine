@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Crossword tile engine</title>
+<meta name="claude:search" content="A crossword tile game for one person against a very strong computer opponent, in the style of Scrabble. Place tiles on a 15 by 15 board, ask for hints, have a move rated, or set up any position and get the best moves with win chances. Plum board with ivory tiles and a side panel showing the engine's reasoning.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Familjen+Grotesk:wght@400;500;600;700&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#efd9e6,#1e0f1c);--ink:light-dark(#2b1027,#f6e6ef);--soft:light-dark(#6d4a66,#c3a1b8);--panel:light-dark(#fff8fb,#2f1a2c);--line:light-dark(#d9b9cd,#4d3049);--field:#4a1d42;--cell:#5d2b54;--tile:#fdf3df;--tink:#2b1027;--hot:#e8425a;--go:light-dark(#a81f3b,#ff7488);--gof:light-dark(#fff,#2b0a14)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Familjen Grotesk",system-ui,sans-serif;overflow-x:clip}
+h1{font-size:26px;line-height:1.05;margin:0;font-weight:700}h2{font-size:18px;line-height:1.2;margin:0 0 8px;font-weight:700}p{margin:0 0 8px}
+button,select,input{font:inherit;color:inherit;min-height:44px;border-radius:8px;border:1px solid var(--line);background:var(--panel);padding:0 14px}
+button{cursor:pointer;font-weight:600}button:disabled{opacity:.45;cursor:default}button.main{background:var(--go);color:var(--gof);border-color:var(--go)}
+button[aria-pressed=true]{background:var(--field);color:#fff;border-color:var(--field)}
+:focus-visible{outline:3px solid var(--hot);outline-offset:2px}[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body>
+<style>
+header{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;padding:14px max(16px,3vw)}header h1{margin-right:auto}
+header .row,.acts{display:flex;flex-wrap:wrap;gap:8px;align-items:center}label{font-size:14px;color:var(--soft)}
+main{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:20px;padding:0 max(16px,3vw) 40px;max-width:1240px;margin:auto;align-items:start}
+@media(max-width:860px){main{grid-template-columns:minmax(0,1fr)}}
+</style>
+<header><h1>Crossword tile engine</h1>
+<div class="row"><button id="mPlay" aria-pressed="true">Play</button><button id="mAna" aria-pressed="false">Analyse a position</button>
+<label for="time">Thinking time</label><select id="time"><option value="5">5 s</option><option value="20">20 s</option><option value="60" selected>1 min</option><option value="120">2 min</option><option value="300">5 min</option></select></div></header>
+<main><section aria-label="Board">
+<style>
+#score{display:grid;grid-template-columns:1fr 1fr auto;gap:8px;align-items:end;margin-bottom:10px}
+#score div{border-bottom:4px solid transparent;padding-bottom:4px}#score .on{border-color:var(--hot)}#score b{display:block;font-size:34px;line-height:1;font-variant-numeric:tabular-nums}#score span{font-size:14px;color:var(--soft)}
+#board{display:grid;grid-template-columns:repeat(15,minmax(0,1fr));gap:2px;background:var(--field);padding:6px;border-radius:10px;touch-action:manipulation;user-select:none;-webkit-user-select:none;max-width:min(100%,calc(100vh - 210px));min-width:min(100%,400px);margin:auto}
+.c{aspect-ratio:1;border-radius:3px;background:var(--cell);color:#f3dcea;display:grid;place-items:center;font-size:clamp(8px,1.5vw,11px);font-weight:600;position:relative;cursor:pointer;line-height:1;overflow:hidden}
+.c.w3{background:#e8425a;color:#fff}.c.w2{background:#d58a9f;color:#35101f}.c.l3{background:#2a7f8f;color:#fff}.c.l2{background:#8fc3cd;color:#10343b}
+.t{background:var(--tile);color:var(--tink);font-weight:700;border-radius:4px;display:grid;place-items:center;position:relative;line-height:1;box-shadow:inset 0 -2px 0 #d9c29a}
+.c .t{position:absolute;inset:0;font-size:clamp(13px,2.7vw,23px)}.t i{position:absolute;right:8%;bottom:9%;font-style:normal;font-size:.42em;font-weight:600}.t.bl{color:#b0203c}
+.c .t.last{background:#ffd9a0}.c .t.pend{background:#fff;box-shadow:inset 0 0 0 2px var(--hot)}.c .t.ghost{background:#ffe3ea;opacity:.95;box-shadow:inset 0 0 0 2px #2a7f8f}
+.c.cur::after{content:"→";position:absolute;inset:0;display:grid;place-items:center;background:#fff;color:#2b1027;font-size:clamp(12px,2.2vw,20px)}.c.cur.dn::after{content:"↓"}
+#rack{display:flex;gap:6px;justify-content:center;background:var(--field);border-radius:10px;padding:8px;margin:10px auto;max-width:460px;min-height:62px;touch-action:none}
+#rack .t{width:46px;height:46px;flex:0 1 46px;font-size:25px;border:0;padding:0;min-height:0;cursor:grab}#rack .t.sel{outline:3px solid var(--hot);transform:translateY(-5px)}#rack .t.used{opacity:.2}
+.drag{position:fixed;z-index:9;width:44px;height:44px;font-size:24px;pointer-events:none;transform:translate(-50%,-70%)}
+.acts{justify-content:center}#msg{min-height:26px;text-align:center;margin:8px 0;font-weight:500}
+#keys{display:flex;flex-wrap:wrap;gap:4px;justify-content:center;margin:10px 0}#keys button{padding:0;width:44px}
+#pick{border:0;border-radius:12px;padding:16px;background:var(--panel);color:var(--ink);max-width:380px}#pick::backdrop{background:#1e0f1ccc}#pick div{display:grid;grid-template-columns:repeat(6,1fr);gap:6px}#pick button{padding:0}
+</style>
+<div id="score"><div id="sMe"><b>0</b><span>You</span></div><div id="sEn"><b>0</b><span>Engine</span></div><span id="bagn">86 in the bag</span></div>
+<div id="board" role="grid" aria-label="15 by 15 board"></div>
+<div id="play"><div id="rack" aria-label="Your tiles"></div><p id="msg" role="status">Loading the dictionary…</p>
+<div class="acts"><button class="main" id="go">Play word</button><button id="recall">Recall</button><button id="shuf">Shuffle</button><button id="swap">Swap tiles</button><button id="pass">Pass</button><button id="hint">Hint</button><button id="now" hidden>Move now</button></div>
+<div class="acts" style="margin-top:8px"><button id="back">Take back</button><button id="rate">Rate my last move</button><button id="newg">New game</button></div></div>
+<div id="ana" hidden><p id="amsg" role="status" style="margin-top:10px;min-height:26px">Click a square and type. Click it again to turn the arrow. Hold Shift for a blank.</p><div id="keys"></div></div>
+<dialog id="pick"><h2>Which letter is the blank?</h2><div></div></dialog>
+</section>
+<aside>
+<style>
+aside{display:grid;gap:20px}aside>section{background:var(--panel);border-radius:12px;padding:16px}
+#wbar{height:26px;border-radius:6px;background:var(--hot);overflow:hidden;margin:8px 0 6px}#wbar i{display:block;height:100%;background:#2a7f8f;transition:width .4s}.ends{display:flex;justify-content:space-between;font-size:14px;font-weight:600}
+.mv{display:grid;grid-template-columns:minmax(0,1fr) 44px 58px;gap:2px 8px;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);border-radius:0;padding:7px 4px;background:none;font-weight:500;align-items:center}
+.mv b{overflow-wrap:anywhere}.mv span{text-align:right;font-variant-numeric:tabular-nums}.mv small{grid-column:1/-1;color:var(--soft);font-size:13px}.mv.pick{background:light-dark(#fbe3ec,#48263f)}
+.mh{display:grid;grid-template-columns:minmax(0,1fr) 44px 58px;gap:8px;font-size:13px;color:var(--soft);padding:0 4px}.mh span{text-align:right}
+#bel{display:grid;grid-template-columns:repeat(auto-fill,minmax(34px,1fr));gap:4px}#bel div{height:52px;border-radius:5px;background:var(--cell);position:relative;overflow:hidden;color:#fff;display:grid;place-items:center;font-weight:700;line-height:1.1;font-size:15px}#bel div i{position:absolute;left:0;right:0;bottom:0;background:var(--hot)}#bel div span{position:relative;text-align:center}#bel small{display:block;font-size:13px;font-weight:500}
+#log{max-height:260px;overflow:auto;font-variant-numeric:tabular-nums}#log div{display:grid;grid-template-columns:58px minmax(0,1fr) 40px 44px;gap:8px;padding:4px 0;border-bottom:1px solid var(--line)}#log span:nth-child(n+3){text-align:right}
+summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:center}.note{font-size:14px;color:var(--soft)}
+#pos label{display:block;margin-bottom:8px}#pos input:not([type=file]){display:block;width:100%}.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}#unseen{letter-spacing:.06em;overflow-wrap:anywhere}
+</style>
+<section id="pos" hidden><h2>Position to solve</h2><label for="aRack">Your tiles (? for a blank)<input id="aRack" maxlength="7" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="AEINST?"></label>
+<div class="two"><label for="aMe">Your score<input id="aMe" inputmode="numeric" value="0"></label><label for="aOp">Opponent’s score<input id="aOp" inputmode="numeric" value="0"></label></div>
+<div class="acts" style="justify-content:start"><button class="main" id="aGo">Find the best move</button><button id="aPlace">Put chosen move on the board</button><button id="aCopy">Copy my game</button><button id="aClear">Clear</button></div></section>
+<section id="view"><h2 id="vt">What the engine sees</h2><div class="ends"><span id="wl">You</span><span id="wr">Engine</span></div><div id="wbar"><i style="width:50%"></i></div><p id="vsum" class="note">Win chances appear once the engine has thought about a move.</p>
+<div id="list"></div><details id="det" hidden><summary>Moves it considered (shows some of its tiles)</summary><div id="dlist"></div></details></section>
+<section id="belS"><h2>What it thinks you hold</h2><p class="note" id="belN">The engine never sees your tiles. It works out what you probably kept from the words you choose to play.</p><div id="bel"></div></section>
+<section id="logS"><h2>Moves so far</h2><div id="log"><p class="note">No moves yet.</p></div></section>
+<section><h2>Tiles not seen yet</h2><p id="unseen"></p><details><summary>Word list</summary><p class="note" id="wlN">International English, 274,136 words from the public Letterpress list. It is close to the tournament list, but not identical.</p><label for="wfile">Use your own list (a .txt file, one word per line)</label><input type="file" id="wfile" accept=".txt,text/plain" style="padding-top:8px;width:100%"></details></section>
+</aside></main>
+<script id="wsrc" type="text/plain">
+let X,mem,io,level=0,ctl=false;const u8=()=>new Uint8Array(mem.buffer);
+function readMove(o){const b=u8(),d=new DataView(mem.buffer);return{type:b[o],dir:b[o+1],line:b[o+2],start:b[o+3],len:b[o+4],np:b[o+5],score:d.getInt16(o+6,true),eq:d.getInt32(o+8,true)/256,t:[...b.slice(o+12,o+27)],raw:b.slice(o,o+27)}}
+const H={
+ async boot(m){const env={env:{now:()=>performance.now()},wasi_snapshot_preview1:{fd_close:()=>0,fd_seek:()=>0,fd_write:()=>0}};const r=await WebAssembly.instantiate(m.wasm,env);X=r.instance.exports;mem=X.memory;
+  if(m.snap){const need=m.snap.byteLength-mem.buffer.byteLength;if(need>0)mem.grow(need/65536);u8().set(new Uint8Array(m.snap));}else{X._initialize();const put=a=>{const p=X.alloc(a.length);u8().set(a,p);return p};const w=put(m.words),l=put(m.leaves),t=put(m.win);X.setup(w,m.words.length,l,m.leaves.length,t,m.win.length);X.release(w);X.release(l);X.release(t);}
+  io=X.io_ptr();return 1},
+ snap(){return mem.buffer.slice(0)},
+ words(m){const p=X.alloc(m.words.length);u8().set(m.words,p);X.setup(p,m.words.length,0,0,0,0);X.release(p);return 1},
+ pos(m){u8().set(m.pos,io);let n=X.position(m.core,m.arms),f=-1;if(n>0&&m.force){u8().set(m.pos,io);u8().set(m.force,io+260);f=X.force();}return{n,f,bag:n<0?0:X.bag(),done:X.info(0),alive:alive()}},
+ infer(m){return X.infer(m.ms,m.seed,20000)},
+ beliefs(){X.beliefs(3000);return [...new Float32Array(mem.buffer,io,54)]},
+ batch(m){const t=performance.now();new Uint16Array(mem.buffer,io,m.ids.length).set(m.ids);const n=X.batch(m.ids.length,m.level,m.seed,m.cnt);return{r:u8().slice(io,io+n),ms:performance.now()-t}},
+ add(m){if(m.level===X.info(1)&&!X.info(0)){new Uint16Array(mem.buffer,io,m.ids.length).set(m.ids);u8().set(m.r,io+1024);X.add(m.ids.length,m.cnt,m.frac);}return H.state()},
+ state(){return{alive:alive(),level:X.info(1),done:X.info(0),best:X.info(3),sims:X.totalsims()}},
+ report(m){const o=[];for(let i=0;i<m.n;i++){X.arminfo(i);const f=new Float32Array(mem.buffer,io+28,4),q=new Int32Array(mem.buffer,io+44,2);o.push({i,m:readMove(io),win:f[0],spread:f[1],opp:f[2],own:f[3],n:q[0],alive:!!q[1]})}return o},
+ endgame(m){const n=X.endgame(m.ms,m.part,m.parts),d=new DataView(mem.buffer),v=d.getInt32(io+28,true),best=readMove(io),l=[],by=[],D=X.info(4);for(let i=0;i<n;i++)l.push({m:readMove(io+32+32*i),v:d.getInt32(io+60+32*i,true)});for(let i=0;i<D;i++)by.push({m:readMove(io+1024+32*i),v:d.getInt32(io+1052+32*i,true)});return{best,v,l,by,solved:X.info(5),depth:D}},
+ check(m){const b=u8();b.set(m.board,io);m.pl.forEach(([s,t],i)=>{b[io+228+2*i]=s;b[io+229+2*i]=t});const score=X.check(m.pl.length),c=u8();let o=io+512,n=c[o++];const w=[];while(n--){const l=c[o++],ok=c[o++];w.push([String.fromCharCode(...c.slice(o,o+l).map(x=>x+64)),!!ok]);o+=l}return{score,words:w}}
+};
+function alive(){const n=X.state();return[...new Uint16Array(mem.buffer,io,n)]}
+onmessage=async e=>{const{id,op,arg}=e.data;try{postMessage({id,v:await H[op](arg||{})})}catch(x){postMessage({id,err:String(x&&x.stack||x)})}};
+</script>
+<script src="engine-data.js"></script>
+<script>
+{
+const $=i=>document.getElementById(i),N=15,A=[..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"],CNT=[2,9,2,2,4,12,2,3,2,9,1,1,4,2,6,8,2,1,6,4,6,4,2,2,1,2,1],PTS=[0,1,3,3,2,1,4,2,4,1,8,5,1,3,1,1,3,10,1,1,1,1,4,4,8,4,10];
+const BON="T..d...T...d..T.D...t...t...D...D...d.d...D..d..D...d...D..d....D.....D.....t...t...t...t...d...d.d...d..T..d...D...d..T..d...d.d...d...t...t...t...t.....D.....D....d..D...d...D..d..D...d.d...D...D...t...t...D.T..d...T...d..T";
+const ltr=t=>t?A[(t&31)-1]:"",pts=t=>t&64?0:PTS[t],pc=x=>(100*x).toFixed(x>.995||x<.005?1:0)+"%";
+// ---- engine pool ----
+const un=async s=>{const b=Uint8Array.from(atob(s),c=>c.charCodeAt(0));return new Uint8Array(await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).arrayBuffer())};
+class W{constructor(u){this.w=new Worker(u);this.n=0;this.p={};this.w.onmessage=e=>{const q=this.p[e.data.id];delete this.p[e.data.id];e.data.err?q[1](new Error(e.data.err)):q[0](e.data.v)};this.w.onerror=e=>say("The engine stopped: "+e.message)}
+ call(op,arg){return new Promise((a,b)=>{this.p[++this.n]=[a,b];this.w.postMessage({id:this.n,op,arg})})}}
+let pool=[],ready=false,busy=false;
+async function boot(){const D=window.ENGINE_DATA,[wasm,words,leaves,win]=await Promise.all([D.wasm,D.words,D.leaves,D.win].map(un));const url=URL.createObjectURL(new Blob([$("wsrc").textContent],{type:"text/javascript"}));
+ const k=Math.max(1,Math.min(8,(navigator.hardwareConcurrency||2)-1));const first=new W(url);await first.call("boot",{wasm,words,leaves,win});pool=[first];ready=true;turnMsg();ui();
+ const snap=k>1?await first.call("snap"):0;for(let i=1;i<k;i++){const w=new W(url);w.call("boot",{wasm,snap}).then(()=>pool.push(w))}
+ if(G.turn===1&&!G.over)engineTurn()}
+const packPos=(board,rack,oppN,zeros,spread,last)=>{const b=new Uint8Array(290),d=new DataView(b.buffer);b.set(board);rack.forEach(t=>b[225+t]++);b[252]=oppN;b[253]=zeros;b[254]=last?1:0;d.setInt32(256,spread,true);if(last)b.set(packMove(last),260);return b};
+let halt=false,simming=false;const AHEAD=["2 moves ahead","4 moves ahead","7 moves ahead","to the end of the game"];
+const prog=(s,l,sec,bag)=>say(`Thinking… ${Math.max(0,Math.ceil(sec))} s left, ${bag<=7?"solving the late game":"looking "+AHEAD[l]}, ${Math.round(s).toLocaleString("en")} continuations so far.`);
+const packMove=m=>{const b=new Uint8Array(27),d=new DataView(b.buffer);b.set([m.type,m.dir,m.line,m.start,m.len,m.np]);d.setInt16(6,m.score,true);b.set(m.t.slice(0,15),12);return b};
+// Every worker solves its share of the first moves; shares are compared at the deepest level all of them finished.
+async function endgame(ws,ms){const rs=(await Promise.all(ws.map((w,i)=>w.call("endgame",{ms,part:i,parts:ws.length})))).filter(r=>r.l.length||r.by.length);if(!rs.length)return ws[0].call("endgame",{ms:1000,part:0,parts:1});const solved=rs.every(r=>r.solved),D=Math.min(...rs.map(r=>r.solved?99:r.depth));const pick=rs.map(r=>D>=99||r.solved&&r.depth<=D?r.by[r.by.length-1]:r.by[Math.max(0,D-1)]||{m:r.best,v:r.v}).sort((a,b)=>b.v-a.v);const best=pick[0];const l=rs.flatMap(r=>r.l).filter(x=>JSON.stringify(x.m.raw)!==JSON.stringify(best.m.raw)).sort((a,b)=>b.v-a.v).map(x=>({...x,v:Math.min(x.v,best.v)}));return{best:best.m,v:best.v,l:[best,...l].slice(0,12),solved,depth:D>=99?Math.max(...rs.map(r=>r.depth)):D}}
+async function think(pos,sec,force){halt=false;simming=false;const ws=pool.slice(),m0=ws[0],t0=performance.now(),end=t0+sec*1000;const rs=await Promise.all(ws.map(w=>w.call("pos",{pos,core:sec*ws.length,arms:45,force})));let st={...rs[0],level:0};if(st.n<=0)return{err:"The board and rack use more of some tile than the set contains."};
+ if(st.bag===0){const r=await endgame(ws,sec*1000);return{eg:r,forced:force?r.l.findIndex(x=>same(x.m,force)):-1,ms:performance.now()-t0}}
+ if(!st.done){simming=true;ui();await Promise.all(ws.map((w,i)=>w.call("infer",{ms:Math.min(1500,sec*110),seed:1+i+(Math.random()*1e6|0)})));let seed=Math.floor(Math.random()*1e9)*1000,sims=0;
+  await Promise.all(ws.map(async w=>{let rate=.4;while(!st.done&&!halt&&performance.now()<end){const ids=st.alive,level=st.level||0;const cnt=Math.max(level&&st.bag<=7?1:2,Math.min(64,Math.floor(65000/ids.length)-1,Math.round((st.bag<=7?80:200)/rate/ids.length)));const sd=seed;seed+=cnt;const b=await w.call("batch",{ids,level,seed:sd,cnt});rate=.5*rate+.5*b.ms/(cnt*ids.length);const s=await m0.call("add",{ids,level,cnt,r:b.r,frac:(performance.now()-t0)/(sec*1000)});if(s.level>level)rate*=4;st={...st,...s};prog(s.sims,s.level,(end-performance.now())/1000,st.bag)}}))}
+ simming=false;const s=await m0.call("state"),rep=await m0.call("report",{n:st.n+(st.f>=st.n?1:0)}),bel=await m0.call("beliefs");const best=rep[s.best];rep.sort((a,b)=>(b===best)-(a===best)||b.alive-a.alive||b.win-a.win);return{best,list:rep,bel,level:s.level,sims:s.sims,ms:performance.now()-t0,forced:rep.find(r=>r.i===st.f),bag:st.bag}}
+const cells=m=>m.t.slice(0,m.len).map((t,i)=>t?[m.dir?(m.start+i)*N+m.line:m.line*N+m.start+i,t]:0).filter(Boolean);
+const same=(a,b)=>{if(a.type)return 0;const c=new Uint8Array(b),B={type:c[0],dir:c[1],line:c[2],start:c[3],len:c[4],t:[...c.slice(12)]};return JSON.stringify(cells(a).sort())===JSON.stringify(cells(B).sort())};
+function name(m,board){if(m.type===2)return"Pass";if(m.type===1)return"Swap "+m.t.slice(0,m.np).map(t=>t?ltr(t):"?").join("");const w=m.t.slice(0,m.len).map((t,i)=>{const s=m.dir?(m.start+i)*N+m.line:m.line*N+m.start+i;return t?(t&64?ltr(t).toLowerCase():ltr(t)):"("+ltr(board[s])+")"}).join("").replace(/\)\(/g,"");const r=m.dir?m.start:m.line,c=m.dir?m.line:m.start;return(m.dir?A[c]+(r+1):(r+1)+A[c])+" "+w}
+// ---- game state ----
+let G,mode="play",pend=[],cur=null,sel=-1,swapping=false,ghost=null,snaps=[];const E={board:Array(225).fill(0),cur:{s:112,d:0},ghost:null,blank:false};
+const rnd=n=>crypto.getRandomValues(new Uint32Array(1))[0]%n;
+const draw=r=>{while(r.length<7&&G.bag.length)r.push(G.bag.splice(rnd(G.bag.length),1)[0])};
+function fresh(){G={board:Array(225).fill(0),me:[],en:[],bag:CNT.flatMap((c,t)=>Array(c).fill(t)),s:[0,0],turn:rnd(2),zeros:0,log:[],over:false,last:null,seen:null};draw(G.me);draw(G.en);snaps=[];pend=[];cur=null;ghost=null;save()}
+const save=()=>{try{localStorage.setItem("tile-engine-1",JSON.stringify({G,snaps:snaps.slice(-6),E:E.board,r:$("aRack").value,t:$("time").value}))}catch(e){}};
+try{const d=JSON.parse(localStorage.getItem("tile-engine-1"));if(d&&d.G&&d.G.board.length===225){G=d.G;snaps=d.snaps||[];E.board=d.E||E.board;$("aRack").value=d.r||"";$("time").value=d.t||"60";if(!$("time").value)$("time").value="60"}}catch(e){}
+if(!G)fresh();
+function say(s){$(mode==="play"?"msg":"amsg").textContent=s}
+function turnMsg(){if(mode!=="play")return;if(G.over)return say(G.s[0]===G.s[1]?"The game is a tie.":G.s[0]>G.s[1]?`You won by ${G.s[0]-G.s[1]} points. Well played.`:`The engine won by ${G.s[1]-G.s[0]} points.`);if(!ready)return say("Loading the dictionary…");if(G.turn===0)say(G.board.some(Boolean)?"Your turn.":"Your turn. The first word must cover the centre square.")}
+// ---- drawing ----
+$("board").innerHTML=[...BON].map((b,i)=>`<div class="c ${{T:"w3",D:"w2",t:"l3",d:"l2"}[b]||""}" data-s="${i}" role="gridcell" aria-label="${A[i%15]}${1+(i/15|0)}"></div>`).join("");const CE=[...$("board").children];
+const TX={T:"3W",D:"2W",t:"3L",d:"2L"};
+const tile=(t,c="")=>`<div class="t ${t&64?"bl":""} ${c}">${ltr(t)}${pts(t)?`<i>${pts(t)}</i>`:""}</div>`;
+function ui(){const ana=mode==="ana",bd=ana?E.board:G.board,gh=new Map((ana?E.ghost:ghost)||[]),pe=new Map(pend.map(p=>[p.s,p.t])),la=new Set(!ana&&G.last&&G.last.type===0?cells(G.last).map(c=>c[0]):[]),cu=ana?E.cur:cur;
+ CE.forEach((e,i)=>{const t=bd[i],p=!ana&&pe.get(i),g=gh.get(i);e.innerHTML=t?tile(t,la.has(i)?"last":""):p?tile(p,"pend"):g?tile(g,"ghost"):(TX[BON[i]]||(i===112?"★":""));e.classList.toggle("cur",!!cu&&cu.s===i&&!t&&!p&&!g);e.classList.toggle("dn",!!cu&&!!cu.d)});
+ $("play").hidden=ana;$("ana").hidden=!ana;$("score").hidden=ana;$("pos").hidden=!ana;$("belS").hidden=$("logS").hidden=ana;$("mPlay").setAttribute("aria-pressed",!ana);$("mAna").setAttribute("aria-pressed",ana);
+ $("sMe").firstChild.textContent=G.s[0];$("sEn").firstChild.textContent=G.s[1];$("sMe").className=G.turn===0&&!G.over?"on":"";$("sEn").className=G.turn===1&&!G.over?"on":"";$("bagn").textContent=G.bag.length+" in the bag";
+ $("rack").innerHTML=G.me.map((t,i)=>`<button class="t ${pend.some(p=>p.i===i)?"used":""} ${sel===i||(swapping&&swapping.has(i))?"sel":""}" data-i="${i}" aria-label="${t?ltr(t):"blank"}">${t?ltr(t):" "}${PTS[t]?`<i>${PTS[t]}</i>`:""}</button>`).join("");
+ const my=ready&&!busy&&G.turn===0&&!G.over;$("go").disabled=!my||(swapping?!swapping.size:!pend.length);$("go").textContent=swapping?"Swap selected":"Play word";$("swap").textContent=swapping?"Cancel swap":"Swap tiles";$("swap").disabled=!my||(!swapping&&G.bag.length<7);$("pass").disabled=!my||!!swapping;$("hint").disabled=!my;$("back").disabled=busy||!snaps.length;$("rate").disabled=busy||!ready||!snaps.length;$("newg").disabled=busy;$("now").hidden=!(busy&&simming);$("recall").disabled=!pend.length;$("aGo").disabled=busy||!ready;$("aPlace").disabled=busy||!E.ghost;
+ if(G.log.length)$("log").innerHTML=G.log.map(l=>`<div><span>${l.w?"Engine":"You"}</span><b>${l.m}</b><span>${l.p}</span><span>${l.t}</span></div>`).join("");else $("log").innerHTML='<p class="note">No moves yet.</p>';
+ const u=CNT.slice();(ana?[...E.board.filter(Boolean),...rackOf($("aRack").value)]:[...G.board.filter(Boolean),...G.me]).forEach(t=>u[t&64?0:t]--);$("unseen").textContent=[...A.map((a,i)=>a.repeat(Math.max(0,u[i+1]))).filter(Boolean),"?".repeat(Math.max(0,u[0]))].join(" ")}
+const rackOf=s=>[...s.toUpperCase()].filter(c=>/[A-Z?]/.test(c)).map(c=>c==="?"?0:c.charCodeAt(0)-64).slice(0,7);
+function win(w,note,l,r){$("wbar").firstChild.style.width=100*w+"%";$("wl").textContent=l+" "+pc(w);$("wr").textContent=pc(1-w)+" "+r;$("vsum").textContent=note}
+function rows(list,board,k,mark){return `<div class="mh">Move<span>Points</span><span>Win</span></div>`+list.slice(0,k).map((x,j)=>`<button class="mv ${mark===x?"pick":""}" data-j="${j}"><b>${name(x.m,board)}</b><span>${x.m.score}</span><span>${pc(x.win)}</span><small>${x.n?`Expected reply ${x.opp.toFixed(0)} points, then ${x.own.toFixed(0)} back`:""}${x.v!==undefined?`Final margin ${x.fin>0?"+":""}${x.fin}`:""}</small></button>`).join("")}
+function toList(r,spread){return r.eg?r.eg.l.map(x=>({m:x.m,v:x.v,fin:spread+x.v,win:spread+x.v>0?1:spread+x.v<0?0:.5})):r.list.filter(x=>x.n)}
+function beliefs(b){if(!b)return $("bel").innerHTML="";const mx=Math.max(...b.slice(0,27),.01);$("bel").innerHTML=b.slice(0,27).map((p,t)=>[p,t]).filter(x=>x[0]>0).sort((a,b)=>b[0]-a[0]).slice(0,16).map(([p,t])=>`<div><i style="height:${100*p}%"></i><span>${t?A[t-1]:"?"}<small>${Math.round(p*100)}%</small></span></div>`).join("")}
+const how=r=>r.eg?(r.eg.solved?"Solved exactly: every remaining line was checked.":`Looked ${r.eg.depth} moves deep in the endgame.`):`${Math.round(r.sims).toLocaleString("en")} continuations in ${(r.ms/1000).toFixed(0)} s, ${r.bag<=7?"with the endings solved":"the strongest candidates followed "+AHEAD[r.level]}.`;
+// ---- moves ----
+function commit(who,m){const r=who?G.en:G.me;if(m.type===0){cells(m).forEach(([s,t])=>{G.board[s]=t;r.splice(r.indexOf(t&64?0:t),1)});G.s[who]+=m.score;G.zeros=0;draw(r)}else{G.zeros++;if(m.type===1){const th=m.t.slice(0,m.np);th.forEach(t=>r.splice(r.indexOf(t),1));draw(r);G.bag.push(...th)}}
+ G.log.push({w:who,m:who&&m.type===1?`Swap ${m.np}`:m.nm,p:m.score,t:G.s[who]});G.last=m;G.turn=1-who;pend=[];cur=null;sel=-1;ghost=null;swapping=false;
+ if(!r.length&&!G.bag.length){const o=who?G.me:G.en,b=2*o.reduce((a,t)=>a+PTS[t],0);G.s[who]+=b;G.log.push({w:who,m:"Tiles left with opponent",p:b,t:G.s[who]});G.over=true}
+ else if(G.zeros>=6){[G.me,G.en].forEach((k,i)=>{const b=k.reduce((a,t)=>a+PTS[t],0);G.s[i]-=b;G.log.push({w:i,m:"Tiles left",p:-b,t:G.s[i]})});G.over=true}
+ save();ui();$("log").scrollTop=1e6;turnMsg();if(!G.over&&G.turn===1)engineTurn()}
+async function engineTurn(){if(busy||!ready)return;busy=true;ui();say("The engine is thinking…");const spread=G.s[1]-G.s[0],bd=G.board.slice();try{const r=await think(packPos(G.board,G.en,G.me.length,G.zeros,spread,G.last),+$("time").value);
+  busy=false;const L=toList(r,spread),b=r.eg?r.eg.best:r.best.m;b.nm=name(b,bd);const w=r.eg?(spread+r.eg.v>0?0:spread+r.eg.v<0?1:.5):1-r.best.win;win(w,how(r),"You","Engine");$("vt").textContent="What the engine sees";$("list").innerHTML="";$("det").hidden=false;$("det").open=false;$("dlist").innerHTML=rows(L,bd,8);beliefs(r.bel);commit(1,b)}catch(e){busy=false;say("The engine hit a problem: "+e.message);ui()}}
+const moveFrom=(pl,score)=>{const sq=pl.map(p=>p[0]).sort((a,b)=>a-b),d=sq.length>1&&sq[0]%N===sq[1]%N?1:0,line=d?sq[0]%N:sq[0]/N|0,f=s=>d?s/N|0:s%N,a=f(sq[0]),b=f(sq[sq.length-1]),t=Array(15).fill(0);pl.forEach(([s,v])=>t[f(s)-a]=v);return{type:0,dir:d,line,start:a,len:b-a+1,np:pl.length,score,t}};
+let ck=0;async function preview(){if(!pend.length||!ready)return turnMsg();const k=++ck,r=await pool[0].call("check",{board:G.board,pl:pend.map(p=>[p.s,p.t])});if(k!==ck||busy)return;const bad=r.words.filter(w=>!w[1]).map(w=>w[0]);say(r.score>=0?`${r.words.map(w=>w[0]).join(", ")}: ${r.score} points`:r.score===-2?`Not in the word list: ${bad.join(", ")}`:"Tiles must form one line that touches a word on the board.")}
+function snapNow(){snaps.push(JSON.stringify(G));snaps=snaps.slice(-30)}
+$("go").onclick=async()=>{if(busy||G.turn||G.over)return;if(swapping){const ts=[...swapping].map(i=>G.me[i]);if(!ts.length)return;snapNow();return commit(0,{type:1,dir:0,line:0,start:0,len:0,np:ts.length,score:0,t:[...ts,...Array(15-ts.length).fill(0)],nm:"Swap "+ts.map(t=>t?ltr(t):"?").join("")})}
+ if(!pend.length)return;const pl=pend.map(p=>[p.s,p.t]);const r=await pool[0].call("check",{board:G.board,pl});if(r.score<0)return preview();const m=moveFrom(pl,r.score);let nm=m,bd=G.board;{const get=s=>bd[s]||(pl.find(p=>p[0]===s)||[])[1];const st=m.dir?N:1;let s0=pl.length===1&&!(pl[0][0]%N&&get(pl[0][0]-1))&&!(pl[0][0]%N<14&&get(pl[0][0]+1))?N:st;let s=Math.min(...pl.map(p=>p[0]));while((s0===1?s%N:s>=N)&&get(s-s0))s-=s0;const at=s;let w="";for(;;){const t=get(s);if(!t)break;w+=bd[s]?`(${ltr(t)})`:t&64?ltr(t).toLowerCase():ltr(t);if(s0===1?s%N===14:s>=210)break;s+=s0}m.nm=(s0===1?(1+(at/N|0))+A[at%N]:A[at%N]+(1+(at/N|0)))+" "+w.replace(/\)\(/g,"")}
+ snapNow();commit(0,m)};
+$("pass").onclick=()=>{snapNow();commit(0,{type:2,dir:0,line:0,start:0,len:0,np:0,score:0,t:Array(15).fill(0),nm:"Pass"})};
+$("now").onclick=()=>{halt=true;$("now").hidden=true};
+$("recall").onclick=()=>{pend=[];ghost=null;ui();turnMsg()};
+$("shuf").onclick=()=>{pend=[];for(let i=G.me.length;i>1;){const j=rnd(i--);[G.me[i],G.me[j]]=[G.me[j],G.me[i]]}ui();turnMsg()};
+$("swap").onclick=()=>{swapping=swapping?false:new Set;pend=[];sel=-1;ui();swapping?say("Choose the tiles to swap."):turnMsg()};
+$("newg").onclick=()=>{const b=$("newg");if(G.log.length&&!G.over&&!b.dataset.sure){b.dataset.sure=1;b.textContent="Drop this game?";setTimeout(()=>{delete b.dataset.sure;b.textContent="New game"},3000);return}delete b.dataset.sure;b.textContent="New game";fresh();$("list").innerHTML="";$("det").hidden=true;beliefs();win(.5,"Win chances appear once the engine has thought about a move.","You","Engine");ui();turnMsg();if(G.turn===1)engineTurn()};
+$("back").onclick=()=>{const s=snaps.pop();if(!s)return;G=JSON.parse(s);pend=[];ghost=null;swapping=false;$("det").hidden=true;$("list").innerHTML="";save();ui();turnMsg()};
+let shown=[];
+async function run(title,pos,spread,board,force,after){busy=true;ui();say("Thinking…");try{const r=await think(pos,+$("time").value,force);busy=false;if(r.err){say(r.err);return ui()}const L=toList(r,spread);if(!L.length&&r.best)L.push({...r.best,win:.5});$("vt").textContent=title;$("det").hidden=true;shown=L;const f=force&&(r.eg?L[r.forced]:r.forced);const top=L.slice(0,8);if(f&&!top.includes(f)){top.pop();top.push(f)}shown=top;$("list").innerHTML=rows(top,board,8,f);win(L[0].win,how(r),"You",mode==="play"?"Engine":"Opponent");after(L,f)}catch(e){busy=false;say("The engine hit a problem: "+e.message)}ui()}
+$("hint").onclick=()=>{pend=[];ghost=null;run("Best moves for you",packPos(G.board,G.me,G.en.length,G.zeros,G.s[0]-G.s[1],G.last),G.s[0]-G.s[1],G.board,null,L=>{ghost=L[0].m.type?null:cells(L[0].m);say(`Best: ${name(L[0].m,G.board)}. Pick a move in the list to place it.`)})};
+$("rate").onclick=()=>{const g=JSON.parse(snaps[snaps.length-1]),i=g.log.length,my=G.log[i];const pl=lastMine(g);if(!pl)return say("Only word plays can be rated.");const f=packMove(moveFrom(pl,my.p));run("Your last move, compared",packPos(g.board,g.me,g.en.length,g.zeros,g.s[0]-g.s[1],g.last),g.s[0]-g.s[1],g.board,f,(L,x)=>{if(!x)return say("Your move fell outside the engine's candidates.");const d=L[0].win-x.win;say(x===L[0]||d<.005?`${my.m} is as good as anything the engine found.`:`${my.m} gave up about ${(100*d).toFixed(1)} points of win chance. Best was ${name(L[0].m,g.board)}.`)})};
+function lastMine(g){const m=G.log[g.log.length];if(!m||/^(Swap|Pass)/.test(m.m))return null;const p=m.m.split(" ")[0],down=/^[A-Z]/.test(p),c=A.indexOf(p.match(/[A-Z]/)[0]),r=+p.match(/\d+/)[0]-1;let s=r*N+c;const out=[];for(const ch of m.m.split(" ")[1].replace(/\(([A-Z]+)\)/g,(q,x)=>"."+".".repeat(x.length-1))){if(ch!=="."){const t=ch.toUpperCase().charCodeAt(0)-64;out.push([s,ch===ch.toLowerCase()?t|64:t])}s+=down?N:1}return out}
+$("list").onclick=e=>{const b=e.target.closest(".mv");if(!b||busy)return;const x=shown[+b.dataset.j];if(!x)return;const c=x.m.type?null:cells(x.m);if(mode==="ana"){E.ghost=c;E.gm=x.m;return ui()}if($("vt").textContent!=="Best moves for you"||G.turn)return;ghost=null;pend=[];if(!c)return say(name(x.m,G.board)+": use Swap tiles or Pass.");for(const[s,t]of c){const w=t&64?0:t,i=G.me.findIndex((q,i)=>q===w&&!pend.some(p=>p.i===i));if(i<0){pend=[];break}pend.push({s,t,i})}ui();preview()};
+// ---- placing tiles ----
+const free=s=>!G.board[s]&&!pend.some(p=>p.s===s);
+function step(s,d,k){for(;;){if(d?(k>0?s>=210:s<15):(k>0?s%N===14:s%N===0))return null;s+=k*(d?N:1);if(!G.board[s])return s}}
+const askBlank=()=>new Promise(r=>{const d=$("pick");d.firstElementChild.nextElementSibling.innerHTML=A.map((a,i)=>`<button value="${i+1}">${a}</button>`).join("");d.onclick=e=>{const v=+e.target.value;if(v){d.close();d.onclose=null;r(v)}};d.onclose=()=>r(0);d.showModal()});
+async function put(i,s){if(busy||G.over||swapping||!free(s))return false;let t=G.me[i];if(!t){const l=await askBlank();if(!l)return false;t=l|64}ghost=null;pend=pend.filter(p=>p.i!==i);pend.push({s,t,i});ui();preview();return true}
+$("board").onclick=async e=>{const c=e.target.closest(".c");if(!c)return;const s=+c.dataset.s;if(mode==="ana"){E.ghost=null;if(E.cur&&E.cur.s===s)E.cur.d^=1;else E.cur={s,d:E.cur?E.cur.d:0};return ui()}
+ if(pend.some(p=>p.s===s)){pend=pend.filter(p=>p.s!==s);ui();return preview()}if(G.board[s])return;ghost=null;if(sel>=0){const i=sel;sel=-1;await put(i,s);return ui()}if(cur&&cur.s===s){if(cur.d){cur=null}else cur.d=1}else cur={s,d:cur?cur.d:0};ui()};
+let drag=null;$("rack").addEventListener("pointerdown",e=>{const b=e.target.closest("[data-i]");if(!b)return;const i=+b.dataset.i;if(swapping){swapping.has(i)?swapping.delete(i):swapping.add(i);return ui()}if(pend.some(p=>p.i===i)){pend=pend.filter(p=>p.i!==i);ui();return preview()}drag={i,x:e.clientX,y:e.clientY,el:null};e.preventDefault()});
+addEventListener("pointermove",e=>{if(!drag)return;if(!drag.el){if(Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<8)return;const t=G.me[drag.i];drag.el=document.createElement("div");drag.el.className="t drag";drag.el.textContent=t?ltr(t):"";document.body.append(drag.el)}drag.el.style.left=e.clientX+"px";drag.el.style.top=e.clientY+"px"});
+addEventListener("pointerup",async e=>{if(!drag)return;const d=drag;drag=null;if(d.el){d.el.remove();const c=document.elementFromPoint(e.clientX,e.clientY),q=c&&c.closest("#board .c");if(q)put(d.i,+q.dataset.s);else{const r=c&&c.closest("#rack [data-i]");if(r&&!pend.length){const[t]=G.me.splice(d.i,1);G.me.splice(+r.dataset.i,0,t);ui()}}return}
+ if(cur){const c0={...cur};if(await put(d.i,c0.s)){let n=step(c0.s,c0.d,1);while(n!==null&&!free(n))n=step(n,c0.d,1);cur=n===null?null:{s:n,d:c0.d}}}else sel=sel===d.i?-1:d.i;ui()});
+addEventListener("pointercancel",()=>{if(drag&&drag.el)drag.el.remove();drag=null});
+$("rack").addEventListener("keydown",e=>{if((e.key==="Enter"||e.key===" ")&&e.target.dataset.i){e.preventDefault();e.stopPropagation();sel=+e.target.dataset.i;ui()}});
+function anaKey(k,bl){const c=E.cur;if(!c)return;E.ghost=null;const mv=q=>{const s=c.s;if(c.d?(q>0?s<210:s>=N):(q>0?s%N<14:s%N>0))c.s+=q*(c.d?N:1)};if(k==="Backspace"){if(!E.board[c.s])mv(-1);E.board[c.s]=0}else if(k==="Delete")E.board[c.s]=0;else{E.board[c.s]=(k.charCodeAt(0)-64)|(bl?64:0);mv(1)}save();ui()}
+document.addEventListener("keydown",async e=>{if(e.ctrlKey||e.metaKey||e.altKey||/INPUT|SELECT/.test(e.target.tagName)||$("pick").open)return;const k=e.key,L=/^[a-zA-Z]$/.test(k)?k.toUpperCase():null;
+ const ar={ArrowRight:1,ArrowLeft:-1,ArrowDown:N,ArrowUp:-N}[k];const cu=mode==="ana"?E.cur:cur;if(ar&&cu){e.preventDefault();const s=cu.s;if(ar===1&&s%N<14||ar===-1&&s%N||ar===N&&s<210||ar===-N&&s>=N){cu.s+=ar;cu.d=Math.abs(ar)===N?1:0}return ui()}
+ if(mode==="ana"){if(L)anaKey(L,e.shiftKey);else if(k==="Backspace"||k==="Delete"){e.preventDefault();anaKey(k)}return}
+ if(k==="Enter"&&pend.length&&e.target.tagName!=="BUTTON")return $("go").click();if(k==="Escape")return $("recall").click();if(k==="Backspace"&&pend.length){e.preventDefault();const p=pend.pop();if(cur)cur.s=p.s;else cur={s:p.s,d:0};ui();return preview()}
+ if(L&&cur&&!busy&&!swapping){const v=L.charCodeAt(0)-64,av=(t)=>G.me.findIndex((q,i)=>q===t&&!pend.some(p=>p.i===i));let i=e.shiftKey?-1:av(v),t=v;if(i<0){i=av(0);t=v|64}if(i<0||!free(cur.s))return;ghost=null;pend.push({s:cur.s,t,i});let n=step(cur.s,cur.d,1);while(n!==null&&!free(n))n=step(n,cur.d,1);cur=n===null?null:{s:n,d:cur.d};ui();preview()}});
+// ---- analysis ----
+$("keys").innerHTML=A.map(a=>`<button data-k="${a}">${a}</button>`).join("")+`<button data-k="blank" style="width:auto;padding:0 12px" aria-pressed="false">Blank</button><button data-k="Backspace" style="width:auto;padding:0 12px">Erase</button>`;
+$("keys").onclick=e=>{const b=e.target.closest("button");if(!b)return;const k=b.dataset.k;if(k==="blank"){E.blank=!E.blank;return b.setAttribute("aria-pressed",E.blank)}anaKey(k,E.blank);if(E.blank){E.blank=false;$("keys").querySelector("[data-k=blank]").setAttribute("aria-pressed",false)}};
+const setMode=m=>{if(busy)return;mode=m;$("list").innerHTML="";$("det").hidden=true;$("vt").textContent=m==="ana"?"Best moves":"What the engine sees";win(.5,m==="ana"?"Set up the board, enter your tiles and scores, then ask for the best move.":"Win chances appear once the engine has thought about a move.","You",m==="ana"?"Opponent":"Engine");ui();if(m==="play")turnMsg()};
+$("mPlay").onclick=()=>setMode("play");$("mAna").onclick=()=>setMode("ana");$("aRack").oninput=()=>{ui();save()};$("time").onchange=save;
+$("aCopy").onclick=()=>{E.board=G.board.slice();$("aRack").value=G.me.map(t=>t?ltr(t):"?").join("");$("aMe").value=G.s[0];$("aOp").value=G.s[1];E.ghost=null;save();ui()};
+$("aClear").onclick=()=>{E.board.fill(0);E.ghost=null;$("aRack").value="";$("aMe").value=$("aOp").value=0;$("list").innerHTML="";save();ui()};
+$("aPlace").onclick=()=>{const r=rackOf($("aRack").value);E.ghost.forEach(([s,t])=>{E.board[s]=t;const i=r.indexOf(t&64?0:t);if(i>=0)r.splice(i,1)});$("aRack").value=r.map(t=>t?ltr(t):"?").join("");$("aMe").value=(+$("aMe").value||0)+E.gm.score;E.ghost=null;save();ui();say("Placed. Add your opponent's move and your new tiles.")};
+$("aGo").onclick=()=>{const r=rackOf($("aRack").value);if(!r.length)return say("Enter your tiles first.");const u=CNT.slice();[...E.board.filter(Boolean),...r].forEach(t=>u[t&64?0:t]--);if(u.some(x=>x<0))return say("The board and rack use more "+u.map((x,t)=>x<0?(t?A[t-1]:"blank"):0).filter(Boolean).join(", ")+" tiles than the set contains.");const n=u.reduce((a,b)=>a+b,0),sp=(+$("aMe").value||0)-(+$("aOp").value||0);run("Best moves",packPos(E.board,r,Math.min(7,n),0,sp,null),sp,E.board,null,L=>{E.gm=L[0].m;E.ghost=L[0].m.type?null:cells(L[0].m);say(`Best: ${name(L[0].m,E.board)} for ${L[0].m.score}.`)})};
+$("wfile").onchange=async e=>{const f=e.target.files[0];if(!f||busy||!ready)return;busy=true;ui();say("Building the new word list…");const b=new Uint8Array(await f.arrayBuffer());await Promise.all(pool.map(w=>w.call("words",{words:b})));busy=false;const n=new TextDecoder().decode(b).split("\n").filter(x=>/^[a-z]{2,15}\r?$/i.test(x)).length;$("wlN").textContent=`Using ${f.name}: ${n.toLocaleString("en")} words, until you reload the page.`;ui();turnMsg();if(mode==="play"&&G.turn===1&&!G.over)engineTurn()};
+ui();turnMsg();boot().catch(e=>say("The engine could not start: "+e.message));
+window.claude?.hot?.snapshot?.(()=>{save();return{}});
+}
+</script></body></html>

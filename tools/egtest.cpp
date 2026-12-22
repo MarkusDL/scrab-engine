@@ -1,0 +1,11 @@
+#include "../src/common.hpp"
+#include "../src/search.hpp"
+#include <chrono>
+double nowMs(){return std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();}
+static long bn_; static int brute(const Board&b,const Rack&me,const Rack&op,bool ps){ if(++bn_>400000)return 0; std::vector<Move> v; Gen*g=new Gen; g->subsets(me,0,rackPts(op)); g->run(b,&v); delete g; int bs=-9999; for(auto&m:v){int s; if(m.type==2)s=ps?rackPts(op)-rackPts(me):-brute(b,op,me,true); else {Rack r=me;takeTiles(r,m); if(!r.n)s=m.score+2*rackPts(op); else {Board n=b;n.place(m);s=m.score-brute(n,op,r,false);}} bs=std::max(bs,s);} return bs; }
+int main(int c,char**v){ initBonus();initChoose();initZob(); loadWords(v[1]);loadLeaves(v[2]); Rng r(31); static Endgame eg; eg.init(18); int ok=0,bad=0,skip=0,full=0,solved=0,loss=0; double lossSum=0,depthS=0;
+ for(int g=0;g<70;g++){ Board b;b.clear();u8 bag[100];int bn=0; for(int t=0;t<=26;t++)for(int i=0;i<cfg.count[t];i++)bag[bn++]=t; for(int i=99;i>0;i--)std::swap(bag[i],bag[r.below(i+1)]); Rack k[2];for(int p=0;p<2;p++)for(int i=0;i<7;i++)k[p].add(bag[--bn]); Gen gg; bool did=false;
+  for(int turn=0,z=0;z<2;turn^=1){ if(!bn&&!did&&g<40){ did=true; Move m; double t=nowMs(); eg.solve(b,k[turn],k[!turn],false,5000,m); full++; solved+=eg.solved; depthS+=nowMs()-t; if(eg.solved&&eg.rootv.size()){ int gr=eg.playout(b,k[turn],k[!turn],false); loss+=gr<eg.rootv[0].first; lossSum+=eg.rootv[0].first-gr; } }
+   if(!bn&&k[0].n+k[1].n<=6){ bn_=0; int x=brute(b,k[turn],k[!turn],false); if(bn_>400000)skip++; else { Move m; int y=eg.solve(b,k[turn],k[!turn],false,0,m); if(x==y&&eg.solved)ok++; else {bad++;printf("brute %d solver %d solved %d\n",x,y,eg.solved);} } }
+   gg.subsets(k[turn],bn,rackPts(k[!turn]));gg.run(b,0);Move m=gg.best;b.place(m);takeTiles(k[turn],m); while(k[turn].n<7&&bn)k[turn].add(bag[--bn]); if(m.type==1)for(int i=0;i<m.np;i++){bag[bn++]=m.t[i];std::swap(bag[bn-1],bag[r.below(bn)]);} z=m.type==0?0:z+1; if(!k[turn].n)break; } }
+ printf("agree %d disagree %d skipped %d | full endgames %d solved exactly within 5s: %d, avg %.0f ms; greedy worse in %d, by avg %.1f pts\n",ok,bad,skip,full,solved,depthS/full,loss,lossSum/solved); }
