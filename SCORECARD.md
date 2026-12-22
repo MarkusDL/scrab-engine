@@ -11,9 +11,9 @@ Macondo is built from its public source (Zig engine, December 2026) with its wor
 | v1 | `go auto`, 40 candidates | 1.5 s / 1.5 s | 1.05 s / 1.36 s | 94 | 51.6% ± 10.1 | +3.6 |
 | v2 | `go auto`, 40 candidates | 1.5 s / 1.5 s | 1.07 s / 1.37 s | 54 | 59.3% ± 13.1 | +29.7 |
 | *v2 shown Macondo's real tiles (cheating, to find the ceiling)* | `go auto`, 40 candidates | 1.5 s / 1.5 s | 0.91 s / 1.38 s | 54 | *79.6% ± 10.7* | *+87.1* |
-| v3 | `go auto`, all defaults (up to 100 candidates, 1000 mini-simulation inference) | 5 s / 5 s | 3.02 s / 4.27 s | 78 | 60.9% ± 10.8 | +16.0 |
+| v3 | `go auto`, all defaults (up to 100 candidates, 1000 mini-simulation inference) | 5 s / 5 s | 3.17 s / 4.29 s | 78 | 60.9% ± 10.8 | +16.0 |
 | v4 | `go auto`, all defaults | 5 s / 5 s | 3.14 s / 4.19 s | 78 | 54.5% ± 11.1 | +17.7 |
-| **v3 and v4 together** | `go auto`, all defaults | 5 s / 5 s | 3.1 s / 4.2 s | 156 | **57.7% ± 7.8** | +16.9 |
+| **v3 and v4 together** | `go auto`, all defaults | 5 s / 5 s | 3.2 s / 4.2 s | 156 | **57.7% ± 7.8** | +16.9 |
 
 v3 and v4 are not distinguishable on this many games. The late-game changes in v4 and its inference gain are measured separately.
 
