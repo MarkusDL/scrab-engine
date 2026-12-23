@@ -13,9 +13,21 @@ Macondo is built from its public source (Zig engine, December 2026) with its wor
 | *v2 shown Macondo's real tiles (cheating, to find the ceiling)* | `go auto`, 40 candidates | 1.5 s / 1.5 s | 0.91 s / 1.38 s | 54 | *79.6% ± 10.7* | *+87.1* |
 | v3 | `go auto`, all defaults (up to 100 candidates, 1000 mini-simulation inference) | 5 s / 5 s | 3.17 s / 4.29 s | 78 | 60.9% ± 10.8 | +16.0 |
 | v4 | `go auto`, all defaults | 5 s / 5 s | 3.14 s / 4.19 s | 78 | 54.5% ± 11.1 | +17.7 |
-| **v3 and v4 together** | `go auto`, all defaults | 5 s / 5 s | 3.2 s / 4.2 s | 156 | **57.7% ± 7.8** | +16.9 |
+| v5 | `go auto`, all defaults | 5 s / 5 s | see `results/v5_mac5s_*.txt` | 166 | 57.4% ± 6.5 (luck-corrected 57.6% ± 6.1) | +20.6 (corrected +21.9 ± 10.1) |
+| **v3, v4 and v5 together** | `go auto`, all defaults | 5 s / 5 s | about 3.2 s / 4.2 s | 322 | **57.6% ± 4.8** | +18.8 ± 10.3 |
 
-v3 and v4 are not distinguishable on this many games. The late-game changes in v4 and its inference gain are measured separately.
+v3, v4 and v5 are not distinguishable on this many games. At these settings the chance that this engine is the stronger one is about 99.9%.
+
+### Same positions, both engines
+
+Both engines choose a move in the same position without being told the previous play, so this leaves out tile inference. Where they differ, both moves are played out thousands of times against sampled racks. The number is the win chance our move is worth above theirs, per move.
+
+| Limit per move (ours / theirs) | Time used | Positions | Moves that differ | Our advantage per move |
+| --- | --- | --- | --- | --- |
+| 5 s / 5 s | 3.4 s / 4.9 s | 344 | 42% | **+0.50% ± 0.17** |
+| 20 s / 20 s | 10.1 s / 8.4 s | 102 | 25% | +0.14% ± 0.32 |
+
+At 20 s there is no clear difference in move choice, so the lead measured at 5 s should not be assumed at longer times. No full match at 20 s or more has been played yet. The play-outs use our own simple player, which could favour our way of choosing.
 
 The goal is 75%. The cheating run suggests that is close to what is possible even with full sight of the opponent's tiles, so it is probably out of reach for a fair engine in single games.
 
@@ -83,6 +95,14 @@ Played as fast games between two versions of the simple player, so the intervals
 | Positional term (opened triple-word lanes, covered bonus squares, 24 features) | 22,516 | 50.6% ± 0.7 |
 | Learned value of leaving 1 to 4 tiles in the bag | 44,838 | 50.3% ± 0.5 |
 | Quackle's published bag-timing table | 43,114 | 49.4% ± 0.5 |
+
+Search settings, compared on the same positions (win chance per move against the current version):
+
+| Idea | Positions | Result |
+| --- | --- | --- |
+| Quicker pruning with 3 to 7 tiles in the bag | 439 | -0.43% ± 0.24, worse |
+| Slower pruning with 1 to 7 tiles in the bag | 404 | -0.07% ± 0.28, no effect |
+| Slower pruning in the midgame | 134 | +0.01% ± 0.09, no effect |
 
 ## Luck correction
 

@@ -18,4 +18,10 @@ A crossword tile game engine: move generation, simulation, opponent-rack inferen
     build/egtest data/words.txt data/leaves.bin    # endgame solver checked against exhaustive search
     build/match data/words.txt data/leaves.bin data/win.bin <seed> <seconds> full,1500,-1 static,0
 
+## Benchmark against Macondo on your own computer
+
+    ./benchmark.sh 60 8 6     # one minute per move, 8 hours, 6 games side by side
+
+It downloads and builds Macondo, gives both engines the same word list and leave values, and prints the raw and luck-corrected result. It runs on Linux, or on Windows with WSL.
+
 See `SCORECARD.md` for measured strength.
