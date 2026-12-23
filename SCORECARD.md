@@ -13,8 +13,8 @@ Macondo is built from its public source (Zig engine, December 2026) with its wor
 | *v2 shown Macondo's real tiles (cheating, to find the ceiling)* | `go auto`, 40 candidates | 1.5 s / 1.5 s | 0.91 s / 1.38 s | 54 | *79.6% ± 10.7* | *+87.1* |
 | v3 | `go auto`, all defaults (up to 100 candidates, 1000 mini-simulation inference) | 5 s / 5 s | 3.17 s / 4.29 s | 78 | 60.9% ± 10.8 | +16.0 |
 | v4 | `go auto`, all defaults | 5 s / 5 s | 3.14 s / 4.19 s | 78 | 54.5% ± 11.1 | +17.7 |
-| v5 | `go auto`, all defaults | 5 s / 5 s | see `results/v5_mac5s_*.txt` | 166 | 57.4% ± 6.5 (luck-corrected 57.6% ± 6.1) | +20.6 (corrected +21.9 ± 10.1) |
-| **v3, v4 and v5 together** | `go auto`, all defaults | 5 s / 5 s | about 3.2 s / 4.2 s | 322 | **57.6% ± 4.8** | +18.8 ± 10.3 |
+| v5 | `go auto`, all defaults | 5 s / 5 s | 3.38 s / 4.42 s | 196 | 57.4% ± 5.9 (luck-corrected 57.6% ± 5.3) | +22.8 (corrected +24.4 ± 9.7) |
+| **v3, v4 and v5 together** | `go auto`, all defaults | 5 s / 5 s | about 3.2 s / 4.2 s | 352 | **57.5% ± 4.6** | +20.1 ± 10.1 |
 
 v3, v4 and v5 are not distinguishable on this many games. At these settings the chance that this engine is the stronger one is about 99.9%.
 
