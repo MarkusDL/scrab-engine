@@ -14,8 +14,8 @@ Macondo is built from its public source (Zig engine, December 2026) with its wor
 | v3 | `go auto`, all defaults (up to 100 candidates, 1000 mini-simulation inference) | 5 s / 5 s | 3.17 s / 4.29 s | 78 | 60.9% ± 10.8 | +16.0 |
 | v4 | `go auto`, all defaults | 5 s / 5 s | 3.14 s / 4.19 s | 78 | 54.5% ± 11.1 | +17.7 |
 | v5 | `go auto`, all defaults | 5 s / 5 s | 3.38 s / 4.42 s | 196 | 57.4% ± 5.9 (luck-corrected 57.6% ± 5.3) | +22.8 (corrected +24.4 ± 9.7) |
-| v6 | `go auto`, all defaults | 5 s / 5 s | 2.94 s / 4.17 s | 219 | 53.2% ± 5.8 (luck-corrected 52.5% ± 5.1) | +15.1 (corrected +12.3 ± 8.3) |
-| **v3 to v6 together** | `go auto`, all defaults | 5 s / 5 s | about 3.2 s / 4.3 s | 571 | **55.9% ± 3.6** | +18.2 ± 7.9 |
+| v6 | `go auto`, all defaults | 5 s / 5 s | 2.94 s / 4.17 s | 228 | 52.6% ± 5.6 (luck-corrected 52.1% ± 4.9) | +14.5 (corrected +12.4 ± 8.1) |
+| **v3 to v6 together** | `go auto`, all defaults | 5 s / 5 s | about 3.2 s / 4.3 s | 580 | **55.6% ± 3.5** | +17.9 ± 7.8 |
 
 v3 to v6 are not distinguishable on this many games. v6 scored lower than v5, so its changes were checked one by one on the same positions: reading a strong player as slightly weaker costs nothing (+0.02% ± 0.11, 513 positions), Macondo was never treated as weak, and the new depth weighting makes no measurable difference (-0.06% ± 0.13, 119 positions). At these settings the chance that this engine is the stronger one is about 99.9%.
 
