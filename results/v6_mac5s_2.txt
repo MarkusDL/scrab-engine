@@ -1,0 +1,1 @@
+bad 0; full,5000,-1,1 vs macondo,5000,-1,1,0: games 112 win 54.5% +-9.2 spread 16.0 +-20.8  avg 442-426  ms/move 3009/4161 sims/move 15248/0 eg solved 137/160

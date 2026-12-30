@@ -148,7 +148,7 @@ struct Sim{
 // Level 0 looks at every candidate shallowly. Each further level keeps the survivors, searches them deeper and
 // uses the previous level's estimate as its prior, so depth refines a verdict instead of restarting it.
 struct Controller{
-  std::vector<Arm> arms; int n=0; int bag=0; int level=0,maxLevel=0; double z=3.0,zMid=2.4,n0=60; int lateCap=30; bool lateFast=false; double lateZ=3.0,midZ=0; double coreS=0; bool done=false; long totalSims=0; int deepest=0;
+  std::vector<Arm> arms; int n=0; int bag=0; int level=0,maxLevel=0; double z=3.0,zMid=2.4,n0=60; int lateCap=30; bool lateFast=false,oldW=false; double lateZ=3.0,midZ=0; double coreS=0; bool done=false; long totalSims=0; int deepest=0;
   static int levels(int bag,double coreSec){ if(bag<=2)return 5; if(bag<=4)return 4; if(bag<=7)return 3; return coreSec<4?0:coreSec<10?1:coreSec<30?2:3; }
   void init(Sim&s,int maxArms,double coreSec=0){ arms.clear(); n=0;level=0;done=false;totalSims=0; bag=s.bag; std::vector<Move> v; s.g.subsets(s.p.me,s.bag,rackPts(s.un)); s.g.run(s.b0,&v); std::sort(v.begin(),v.end(),[](const Move&a,const Move&b){return a.eq>b.eq;});
     zMid=coreSec<4?2.4:3.0; z=lateFast?2.4:lateZ; if(midZ>0)zMid=midZ; int cap=lateFast&&bag<=7?std::min(maxArms+30,45):maxArms+(bag<=7?30:0), ex=0; int top=v[0].eq; for(auto&m:v){ if((int)arms.size()>=cap)break; if(m.type==1&&++ex>8)continue; if(m.type==2&&bag>2&&v.size()>1)continue; if(arms.size()>=12&&bag>7&&top-m.eq>30*UNIT)break; arms.push_back({m,{}}); }
@@ -160,7 +160,7 @@ struct Controller{
   int best(){return leader();}
   // frac: share of the time budget already used
   void prune(double frac){ if(n<(bag>7?12:24))return; int b=leader(),left=0; bool close=true; const bool mid=bag>7, deeper=mid&&level<maxLevel;
-    for(size_t i=0;i<arms.size();i++){ Arm&a=arms[i]; if(!a.alive||(int)i==b)continue; double s=0,ss=0; const float*x=arms[b].u.data(),*y=a.u.data(); for(int j=0;j<n;j++){double d=x[j]-y[j];s+=d;ss+=d*d;} double m0=s/n, var=(ss-n*m0*m0+(mid?20*0.09:0))/(n+(mid?20:0)), mean=(s+n0*(arms[b].prior-a.prior))/(n+n0), se=std::sqrt(std::max(var,1e-9)/(n+(level&&!mid?0:n0)));
+    for(size_t i=0;i<arms.size();i++){ Arm&a=arms[i]; if(!a.alive||(int)i==b)continue; double s=0,ss=0; const float*x=arms[b].u.data(),*y=a.u.data(); for(int j=0;j<n;j++){double d=x[j]-y[j];s+=d;ss+=d*d;} double m0=s/n, var=(ss-n*m0*m0+(mid?20*0.09:0))/(n+(mid?20:0)), mean=(s+n0*(arms[b].prior-a.prior))/(n+n0), se=std::sqrt(std::max(var,1e-9)/(n+(level&&(!mid||oldW)?0:n0)));
       if(mean>(mid?zMid:z)*se+(deeper?0.010:0.0005))a.alive=false; else {left++; if(mean+2*se>0.0015)close=false;} }
     if(!left){done=true;return;}
     if(level>=maxLevel){ if(close&&n>=400)done=true; return; }
@@ -169,7 +169,7 @@ struct Controller{
   // shallow verdict (its sampling error plus the typical gap between shallow and full-depth truth, about 0.3% of win chance)
   double worth(){ int b=leader(),k=0; double t=0; for(size_t i=0;i<arms.size();i++){ Arm&a=arms[i]; if(!a.alive||(int)i==b||n<2)continue; double s=0,ss=0; const float*x=arms[b].u.data(),*y=a.u.data(); for(int j=0;j<n;j++){double d=x[j]-y[j];s+=d;ss+=d*d;} t+=(ss/n-s/n*s/n)/(n+n0); k++; } double v=k?t/k:1e-4; static const double DV[4]={0.03,0.05,0.09,0.12}; return DV[std::min(level+1,3)]/(v+9e-6); }
   void nextLevel(){ const double w=bag>7?worth():0; level++; std::vector<int> o; for(size_t i=0;i<arms.size();i++)if(arms[i].alive)o.push_back(i); std::sort(o.begin(),o.end(),[&](int a,int b){return score(arms[a])>score(arms[b]);}); static const size_t K[6]={0,14,8,6,5,4}; for(size_t i=K[level];i<o.size();i++)arms[o[i]].alive=false; if(o.size()<2){done=true;return;}
-    for(auto&a:arms)if(a.alive){ a.prior=score(a); a.u.clear(); a.su=a.ssp=a.sopp=a.sown=0; } n=0; n0=bag>7?w:bag>2?160:50; }
+    for(auto&a:arms)if(a.alive){ a.prior=score(a); a.u.clear(); a.su=a.ssp=a.sopp=a.sown=0; } n=0; n0=bag>7?(oldW?500:w):bag>2?160:50; }
   static void levelParams(Sim&s,int level){ static const int P[4]={2,4,10,100},D[6]={1,2,3,5,7,10},W[6]={8,10,12,16,20,30}; static const long L[6]={300,800,2000,5000,12000,30000}; s.plies=s.bag>7?P[std::min(level,3)]:100; if(s.bag>7){s.egDepth=0;return;} const int e=s.bag>2?level-1:level; if(e<0){s.egDepth=0;return;} s.egDepth=D[e];s.egWidth=W[e];s.egNodes=L[e]; }
 };
 static void runBatch(Sim&s,const std::vector<Move>&ms,int level,u64 seed,int cnt,std::vector<Sample>&out){ // seeds consecutive
@@ -190,7 +190,7 @@ struct Player{ Sim s; Controller c; std::vector<std::unique_ptr<Sim>> ex; std::v
   Sim&sim(int i){ return i?*ex[i-1]:s; }
   void ready(){ while((int)ex.size()<threads-1){ ex.emplace_back(new Sim(s)); } pool.size(threads); if((int)egs.size()<threads-1){egs.resize(threads-1);} }
   void newGame(){ s.newGame(); for(auto&x:ex)x->newGame(); }
-  bool opt(const std::string&k,double v){ if(k=="threads")threads=(int)v; else if(k=="level")forceLevel=(int)v; else if(k=="carry")s.useCarry=v; else if(k=="old")s.oldModel=v; else if(k=="rep")s.autoRep=v; else if(k=="ifrac")inferFrac=v; else if(k=="omiss")s.oMiss=v; else if(k=="oalpha")s.oAlpha=v; else if(k=="lvl")s.useLevel=v; else if(k=="oloss")s.oLoss=v; else if(k=="lcut")s.levelCut=v; else if(k=="late")c.lateFast=v; else if(k=="latez")c.lateZ=v; else if(k=="midz")c.midZ=v; else return false; return true; }
+  bool opt(const std::string&k,double v){ if(k=="threads")threads=(int)v; else if(k=="level")forceLevel=(int)v; else if(k=="carry")s.useCarry=v; else if(k=="old")s.oldModel=v; else if(k=="rep")s.autoRep=v; else if(k=="ifrac")inferFrac=v; else if(k=="omiss")s.oMiss=v; else if(k=="oalpha")s.oAlpha=v; else if(k=="lvl")s.useLevel=v; else if(k=="oloss")s.oLoss=v; else if(k=="lcut")s.levelCut=v; else if(k=="late")c.lateFast=v; else if(k=="oldw")c.oldW=v; else if(k=="latez")c.lateZ=v; else if(k=="midz")c.midZ=v; else return false; return true; }
   Move think(const Pos&p,double ms,u64 seed){ ready(); const int T=threads; double t0=nowMs(); s.useInfer=infer; s.set(p); for(int i=1;i<T;i++){sim(i).useInfer=infer;sim(i).set(p);}
     if(s.bag==0){ egTotal++; if(T==1){ if(eg.tt.empty())eg.init(18); Move m; eg.solve(s.b0,p.me,s.un,p.zeros>0,ms,m); egSolved+=eg.solved; return m; }
       std::vector<Move> bm(T); std::vector<int> val(T,-99999); pool.run([&](int i){ Endgame&e=i?egs[i-1]:eg; if(e.tt.empty())e.init(18); Board b=s.b0; b.dirty=~0u;b.epoch=0; val[i]=e.solve(b,p.me,s.un,p.zeros>0,ms,bm[i],30,i,T); });
