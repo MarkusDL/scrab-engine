@@ -1,0 +1,12 @@
+// Stand-ins for opponents of different strength, for tests and for calibrating the skill model.
+#pragma once
+#include "common.hpp"
+#include "search.hpp"
+// kinds: static, greedy, miss<percent>, vocab<level 1..4> (fixed vocabulary, longer words less known, also overlooks plays, chases points), noise<tau>
+struct Sham{ int kind=0; double x=0; u64 voc=1; std::vector<Move> v; Gen g;
+  static bool parse(const std::string&s,Sham&p){ if(s=="static")p.kind=0; else if(s=="greedy")p.kind=1; else if(!s.compare(0,4,"miss")){p.kind=2;p.x=atof(s.c_str()+4)/100;} else if(!s.compare(0,5,"vocab")){p.kind=3;p.x=atof(s.c_str()+5);} else if(!s.compare(0,5,"noise")){p.kind=4;p.x=atof(s.c_str()+5);} else return false; return true; }
+  static bool knows(u64 seed,const u8*w,int n,int lv){ static const double K[4][9]={ // chance to know a word of length 2..10+
+      {.99,.95,.9,.86,.8,.72,.65,.6,.55},{.95,.8,.72,.65,.58,.5,.42,.36,.3},{.8,.6,.5,.45,.38,.3,.24,.2,.17},{.6,.4,.32,.27,.22,.17,.13,.1,.08}}; u64 h=seed; for(int i=0;i<n;i++)h=(h^w[i])*0x100000001b3ull; Rng r(h); return r.unit()<K[lv-1][std::min(n,10)-2]; }
+  bool wordsKnown(const Board&b,const Move&m){ int lv=(int)x; u8 w[15]; for(int i=0;i<m.len;i++){int c=m.start+i; w[i]=(m.t[i]?m.t[i]:b.sq[m.dir][m.line*N+c])&31;} if(!knows(voc,w,m.len,lv))return false; for(int i=0;i<m.len;i++)if(m.t[i]){ int c=m.start+i; const u8*q=b.sq[1-m.dir]+c*N; int a=m.line,e=m.line; while(a>0&&q[a-1])a--; while(e<N-1&&q[e+1])e++; if(a==e)continue; int n=0; for(int k=a;k<=e;k++)w[n++]=(k==m.line?m.t[i]:q[k])&31; if(!knows(voc,w,n,lv))return false; } return true; }
+  Move play(const Board&b,const Rack&k,int bn,int oppPts,Rng&r){ g.subsets(k,bn,oppPts); if(kind==0){g.run(b,0);return g.best;} v.clear(); g.run(b,&v); static const double SEE[4]={.85,.65,.45,.3},LEAVE[4]={.9,.6,.3,.1}; int lv=(int)x; double bs=-1e18; int bi=-1; if(kind==2||kind==3){ std::vector<std::pair<double,int>> o; for(size_t i=0;i<v.size();i++){ double e=kind==2?v[i].eq/256.:v[i].score+LEAVE[lv-1]*(v[i].eq/256.-v[i].score); o.push_back({-e,(int)i}); } std::sort(o.begin(),o.end()); for(auto&q:o){ Move&m=v[q.second]; if(m.type){ if(m.type==2&&v.size()>1)continue; if(kind==3&&r.unit()<.5)continue; return m; } if(r.unit()<(kind==2?x:1-SEE[lv-1]))continue; if(kind==3&&!wordsKnown(b,m))continue; return m; } return v.back(); }
+    for(size_t i=0;i<v.size();i++){ double e=kind==1?(v[i].type?-1+(v[i].type==1)*.01*v[i].np:v[i].score):v[i].eq/256.-x*std::log(-std::log(r.unit()+1e-300)); if(e>bs){bs=e;bi=i;} } return v[bi]; } };

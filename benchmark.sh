@@ -15,7 +15,7 @@ if [ ! -f "$MACONDO_ROOT/data/lexica/INTL.wmp" ]; then
   tr a-z A-Z < data/words.txt > build/INTL.txt
   (printf 'siu\nsetoption name DataPath value %s/data\nlexicon make INTL from %s/build/INTL.txt\nwordmap make INTL\n' "$MACONDO_ROOT" "$HERE"; for i in $(seq 60); do sleep 2; [ -f "$MACONDO_ROOT/data/lexica/INTL.wmp" ] && break; done; sleep 5) | "$MACONDO_ROOT/zigcore/zig-out/bin/macondo-zig" > build/setup.log
 fi
-g++ -O3 -march=native -w -std=c++17 tools/match.cpp -o build/match
+g++ -O3 -march=native -w -std=c++17 tools/match.cpp -o build/match -lpthread
 STAMP=$(date +%Y%m%d-%H%M%S); OUT=results/local/$STAMP-${SEC}s-vs-${MSEC}s
 END=$(awk "BEGIN{print int($HOURS*3600)}"); BASE=$(date +%s)
 echo "Playing $JOBS matches at once for $HOURS h at $SEC s per move. Progress: python3 tools/stat.py '$OUT-*.games'"

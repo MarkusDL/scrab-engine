@@ -1,0 +1,1 @@
+bad 0; full,600,-1,1 vs vocab,1: games 46 win 73.9% +-12.7 spread 49.1 +-28.7  avg 468-418  ms/move 449/0 sims/move 2918/0 eg solved 44/76

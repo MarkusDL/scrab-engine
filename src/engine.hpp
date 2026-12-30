@@ -177,12 +177,12 @@ struct Gen{
   // mode: bagAfter info. bag = tiles in bag before move; oppPts = opponent rack points when bag==0
   int memoBag=-1,memoOpp=0; u32 memoEpoch=0;
   void subsets(const Rack&r,int bag,int oppPts){
-    exch=bag>=7; const int bk=!bagAdjOn||bag>22?bag>0:bag; if(memoBag==bk&&memoEpoch==dataEpoch&&(bk||memoOpp==oppPts)&&!memcmp(r.c,R.c,32)&&r.n==R.n)return; memoBag=bk;memoOpp=oppPts;memoEpoch=dataEpoch;
+    exch=bag>=7; const int bk=!bagAdjOn||bag>22?bag>0:bag; if(memoBag==bk&&memoEpoch==dataEpoch&&(bk||memoOpp==oppPts)&&memoScale==lvScale&&!memcmp(r.c,R.c,32)&&r.n==R.n)return; memoScale=lvScale; memoBag=bk;memoOpp=oppPts;memoEpoch=dataEpoch;
     R=r; rackN=r.n; int p=1; for(int t=0;t<=cfg.A;t++){ place[t]=p; p*=r.c[t]+1; } nsub=p; for(int i=0;i<8;i++)sbn[i]=0; for(int i=0;i<8;i++)maxLA[i]=maxLB[i]=-(1<<28);
     u8 left[32]; memcpy(left,r.c,32); int used[32]={0}; int n=0; int lt[8],nl=0; for(int t=0;t<=cfg.A;t++)if(r.c[t])lt[nl++]=t;
     int rp=0; for(int t=0;t<=cfg.A;t++)rp+=r.c[t]*cfg.pts[t];
     for(int i=0;i<nsub;i++){
-      int v; if(bag>0){ if(rackN-n<=6&&!LV.empty()){ u32 rk=0; int k=6-(rackN-n); for(int j=0;j<nl;j++)for(int z=left[lt[j]];z--;){rk+=CH[lt[j]+1+k][k+1];k++;} v=LV[rk]; } else v=0; if(bagAdjOn&&bag<=22){ int a=bag-n; if(a<0)a=0; if(a<16)v+=(int)(bagAdj[a]*UNIT); } } else v= n==rackN? 2*oppPts*UNIT : (n==0?-2*rp*UNIT-20*UNIT:-2*rp*UNIT-10*UNIT);
+      int v; if(bag>0){ if(rackN-n<=6&&!LV.empty()){ u32 rk=0; int k=6-(rackN-n); for(int j=0;j<nl;j++)for(int z=left[lt[j]];z--;){rk+=CH[lt[j]+1+k][k+1];k++;} v=LV[rk]; if(lvScale!=16)v=v*lvScale>>4; } else v=0; if(bagAdjOn&&bag<=22){ int a=bag-n; if(a<0)a=0; if(a<16)v+=(int)(bagAdj[a]*UNIT); } } else v= n==rackN? 2*oppPts*UNIT : (n==0?-2*rp*UNIT-20*UNIT:-2*rp*UNIT-10*UNIT);
       LVt[i]=v; subN[i]=n; if(n&&sbn[n]<72){ Sub&q=sb[n][sbn[n]++]; q.n=n;q.bl=used[0];q.idx=i;q.lv=v;q.h=0; memset(q.v,0,sizeof q.v); int k=0; for(int j=0;j<nl;j++){int t=lt[j]; if(!t)continue; for(int z=used[t];z--;){ int p=cfg.pts[t],y=k++; while(y>0&&q.v[y-1]<p){q.v[y]=q.v[y-1];y--;} q.v[y]=p; q.h+=BG.z[t]; } }  } {int*mm=used[0]?maxLB:maxLA; if(v>mm[n])mm[n]=v;}
       for(int j=0;j<nl;j++){ int t=lt[j]; if(used[t]<r.c[t]){used[t]++;left[t]--;n++;rp-=cfg.pts[t];break;} left[t]+=used[t]; n-=used[t]; rp+=used[t]*cfg.pts[t]; used[t]=0; }
     }
@@ -232,7 +232,8 @@ struct Gen{
       if(n>=nt||cL<0||cL<=la||!((cs[cL]&rmask)||(bl&&(cs[cL]&~1u))))break; wm*=WS[L*N+cL]; add(cL); cL--; }
     return bestb;
   }
-  bool noFast=false,allSlow=false; int tsort[8],ntc; u32 am,fullr;
+  bool noFast=false,allSlow=false; u32 missT=0; u64 missS=0; int lvScale=16,memoScale=16;
+  static inline u32 wh(u64 s,u32 off){ u64 x=(s^off)*0x9E3779B97F4A7C15ull; x^=x>>29; x*=0xBF58476D1CE4E5B9ull; return (u32)(x>>32); } int tsort[8],ntc; u32 am,fullr;
   void setLine(const Board&b,int dd,int l){ d=dd;L=l;q=b.sq[dd]+l*N;cs=b.cs[dd]+l*N;xs=b.xs[dd]+l*N; }
   // Best play by anagram lookup: list every (line,start,tile count) slot with an upper bound, then resolve best-first
   void addLine(const Board&b,int dd,int l,const int*mxl,const int*mxw){ setLine(b,dd,l); u32 rmask=rm; bool bl=R.c[0]; const int top=ordT[0]; bool any=false; for(int c=0;c<N;c++)if(q[c]||xs[c]>=0){any=true;break;} if(!any&&b.tiles)return;
@@ -265,7 +266,7 @@ struct Gen{
     for(int k=r>>23;k--;w+=len){ bool ok=true; for(int i=0;i<len;i++){ u8 z=qq[t.s+i]; if(z?(z&31)!=w[i]:!(c2[t.s+i]>>w[i]&1)){ok=false;break;} } if(!ok)continue;
       int mn=t.fixed,cr=0; int cf[15]; for(int i=0;i<len;i++){ int c=t.s+i; cf[i]=1<<20; if(qq[c])continue; int sqi=L_*N+c, p=cfg.pts[w[i]]*LS[sqi]; mn+=p; if(x2[c]>=0)cr+=(x2[c]+p)*WS[sqi]; cf[i]=p*(t.wm+(x2[c]>=0?WS[sqi]:0)); }
       int bp=-1,bp2=-1,off=0; for(int z=0;z<2;z++){ int l=z?bl2:bl; if(!l)break; int bc=1<<20,at=-1; for(int i=0;i<len;i++)if(w[i]==l&&i!=bp&&cf[i]<bc){bc=cf[i];at=i;} if(at<0){off=1<<20;break;} off+=bc; (z?bp2:bp)=at; }
-      if(off>=1<<20)continue; int sc=mn*t.wm+cr-off+(t.n==7?cfg.bingo:0), eq=sc*UNIT+u.lv; if(eq<=best.eq)continue; best.eq=eq;best.score=sc;best.type=0;best.dir=d_;best.line=L_;best.start=t.s;best.len=len;best.np=t.n;best.idx=u.idx; for(int i=0;i<len;i++)best.t[i]=qq[t.s+i]?0:(i==bp||i==bp2?w[i]|BLANK:w[i]); } }
+      if(off>=1<<20)continue; int sc=mn*t.wm+cr-off+(t.n==7?cfg.bingo:0), eq=sc*UNIT+u.lv; if(eq<=best.eq)continue; if(missT&&wh(missS,(u32)(w-&AN.pool[0]))<missT)continue; best.eq=eq;best.score=sc;best.type=0;best.dir=d_;best.line=L_;best.start=t.s;best.len=len;best.np=t.n;best.idx=u.idx; for(int i=0;i<len;i++)best.t[i]=qq[t.s+i]?0:(i==bp||i==bp2?w[i]|BLANK:w[i]); } }
   // Every legal play, by anagram lookup (racks with at most one blank)
   void allFast(const Board&b,std::vector<Move>&o){ LC.ready(); if(b.epoch!=LC.epoch){b.dirty=~0u;b.epoch=LC.epoch;} for(u32 m=b.dirty&0x3fffffff;m;m&=m-1)LC.fetch(b,__builtin_ctz(m)); b.dirty=0; const u32 allow=R.c[0]?~1u:rm;
     // which letter sets make words together with the letters already on the board: remembered per distinct through-letters

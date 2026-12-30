@@ -81,9 +81,9 @@ const H={
  snap(){return mem.buffer.slice(0)},
  words(m){const p=X.alloc(m.words.length);u8().set(m.words,p);X.setup(p,m.words.length,0,0,0,0);X.release(p);return 1},
  pos(m){u8().set(m.pos,io);let n=X.position(m.core,m.arms),f=-1;if(n>0&&m.force){u8().set(m.pos,io);u8().set(m.force,io+260);f=X.force();}return{n,f,bag:n<0?0:X.bag(),done:X.info(0),alive:alive()}},
- infer(m){X.infer(m.ms,m.seed,200000,m.view,m.turn);X.getskill(m.view);return[...new Float32Array(mem.buffer,io,11)]},
+ infer(m){X.infer(m.ms,m.seed,200000,m.view,m.turn);X.getskill(m.view);return[...new Float32Array(mem.buffer,io,10)]},
  newgame(){X.newgame();return 1},
- setskill(m){new Float32Array(mem.buffer,io,11).set(m.p);X.setskill(m.view);return 1},
+ setskill(m){new Float32Array(mem.buffer,io,10).set(m.p);X.setskill(m.view);return 1},
  beliefs(){X.beliefs(3000);return [...new Float32Array(mem.buffer,io,54)]},
  batch(m){const t=performance.now();new Uint16Array(mem.buffer,io,m.ids.length).set(m.ids);const n=X.batch(m.ids.length,m.level,m.seed,m.cnt);return{r:u8().slice(io,io+n),ms:performance.now()-t}},
  add(m){if(m.level===X.info(1)&&!X.info(0)){new Uint16Array(mem.buffer,io,m.ids.length).set(m.ids);u8().set(m.r,io+1024);X.add(m.ids.length,m.cnt,m.frac);}return H.state()},
@@ -111,7 +111,7 @@ async function boot(){const D=window.ENGINE_DATA,[wasm,words,leaves,win]=await P
  const snap=k>1?await first.call("snap"):0;for(let i=1;i<k;i++){const w=new W(url);w.call("boot",{wasm,snap}).then(async()=>{if(style)await w.call("setskill",{view:0,p:style});pool.push(w)})}
  if(G.turn===1&&!G.over)engineTurn()}
 const packPos=(board,rack,oppN,zeros,spread,last)=>{const b=new Uint8Array(290),d=new DataView(b.buffer);b.set(board);rack.forEach(t=>b[225+t]++);b[252]=oppN;b[253]=zeros;b[254]=last?1:0;d.setInt32(256,spread,true);if(last)b.set(packMove(last),260);return b};
-let halt=false,simming=false,style=null;const AHEAD=["2 moves ahead","4 moves ahead","7 moves ahead","to the end of the game"];
+let halt=false,simming=false,style=null;const AHEAD=["2 moves ahead","4 moves ahead","10 moves ahead","to the end of the game"];
 const prog=(s,l,sec,bag)=>say(`Thinking… ${Math.max(0,Math.ceil(sec))} s left, ${bag<=7?"solving the late game":"looking "+AHEAD[l]}, ${Math.round(s).toLocaleString("en")} continuations so far.`);
 const packMove=m=>{const b=new Uint8Array(27),d=new DataView(b.buffer);b.set([m.type,m.dir,m.line,m.start,m.len,m.np]);d.setInt16(6,m.score,true);b.set(m.t.slice(0,15),12);return b};
 // Every worker solves its share of the first moves; shares are compared at the deepest level all of them finished.
@@ -130,7 +130,7 @@ const rnd=n=>crypto.getRandomValues(new Uint32Array(1))[0]%n;
 const draw=r=>{while(r.length<7&&G.bag.length)r.push(G.bag.splice(rnd(G.bag.length),1)[0])};
 function fresh(){G={board:Array(225).fill(0),me:[],en:[],bag:CNT.flatMap((c,t)=>Array(c).fill(t)),s:[0,0],turn:rnd(2),zeros:0,log:[],over:false,last:null,seen:null};draw(G.me);draw(G.en);snaps=[];pend=[];cur=null;ghost=null;save()}
 const save=()=>{try{localStorage.setItem("tile-engine-1",JSON.stringify({G,snaps:snaps.slice(-6),E:E.board,r:$("aRack").value,t:$("time").value,style}))}catch(e){}};
-try{const d=JSON.parse(localStorage.getItem("tile-engine-1"));if(d&&d.G&&d.G.board.length===225){G=d.G;snaps=d.snaps||[];style=Array.isArray(d.style)&&d.style.length===11?d.style:null;E.board=d.E||E.board;$("aRack").value=d.r||"";$("time").value=d.t||"60";if(!$("time").value)$("time").value="60"}}catch(e){}
+try{const d=JSON.parse(localStorage.getItem("tile-engine-1"));if(d&&d.G&&d.G.board.length===225){G=d.G;snaps=d.snaps||[];style=Array.isArray(d.style)&&d.style.length===10?d.style:null;E.board=d.E||E.board;$("aRack").value=d.r||"";$("time").value=d.t||"60";if(!$("time").value)$("time").value="60"}}catch(e){}
 if(!G)fresh();
 function say(s){$(mode==="play"?"msg":"amsg").textContent=s}
 function turnMsg(){if(mode!=="play")return;if(G.over)return say(G.s[0]===G.s[1]?"The game is a tie.":G.s[0]>G.s[1]?`You won by ${G.s[0]-G.s[1]} points. Well played.`:`The engine won by ${G.s[1]-G.s[0]} points.`);if(!ready)return say("Loading the dictionary…");if(G.turn===0)say(G.board.some(Boolean)?"Your turn.":"Your turn. The first word must cover the centre square.")}
@@ -151,7 +151,8 @@ function win(w,note,l,r){$("wbar").firstChild.style.width=100*w+"%";$("wl").text
 function rows(list,board,k,mark){return `<div class="mh">Move<span>Points</span><span>Win</span></div>`+list.slice(0,k).map((x,j)=>`<button class="mv ${mark===x?"pick":""}" data-j="${j}"><b>${name(x.m,board)}</b><span>${x.m.score}</span><span>${pc(x.win)}</span><small>${x.n?`Expected reply ${x.opp.toFixed(0)} points, then ${x.own.toFixed(0)} back`:""}${x.v!==undefined?`Final margin ${x.fin>0?"+":""}${x.fin}`:""}</small></button>`).join("")}
 function toList(r,spread){return r.eg?r.eg.l.map(x=>({m:x.m,v:x.v,fin:spread+x.v,win:spread+x.v>0?1:spread+x.v<0?0:.5})):r.list.filter(x=>x.n)}
 function beliefs(b){$("belN").textContent=styleText();if(!b)return $("bel").innerHTML="";const mx=Math.max(...b.slice(0,27),.01);$("bel").innerHTML=b.slice(0,27).map((p,t)=>[p,t]).filter(x=>x[0]>0).sort((a,b)=>b[0]-a[0]).slice(0,16).map(([p,t])=>`<div><i style="height:${100*p}%"></i><span>${t?A[t-1]:"?"}<small>${Math.round(p*100)}%</small></span></div>`).join("")}
-function styleText(){if(!style)return"";const g=[["a very precise player",style[0]+style[1]],["a solid player",style[2]+style[3]],["a relaxed player",style[4]+style[5]+style[6]],["a player who misses some words",style[7]+style[8]],["a player who misses many words",style[9]+style[10]]].sort((a,b)=>b[1]-a[1])[0];return`So far you look like ${g[0]} (${Math.round(100*g[1])}% sure).`}
+const LV=[["an expert or a strong engine",[0,1,2]],["a very good player",[3]],["a player who knows the words but goes for points",[4]],["a club player who overlooks some plays",[5,6]],["a casual player",[7,8]],["a beginner",[9]]],LOSS=[0,0,2,3,3,5,7,12,13,19];
+function styleText(){if(!style)return"";const g=LV.map(([n,k])=>[n,k.reduce((a,i)=>a+style[i],0)]).sort((a,b)=>b[1]-a[1])[0],l=style.reduce((a,p,i)=>a+p*LOSS[i],0);return`You play most like ${g[0]} (${Math.round(100*g[1])}% sure), giving up about ${l.toFixed(0)} points a turn against perfect play. The engine plans for replies at that level.`}
 const how=r=>r.eg?(r.eg.solved?"Solved exactly: every remaining line was checked.":`Looked ${r.eg.depth} moves deep in the endgame.`):`${Math.round(r.sims).toLocaleString("en")} continuations in ${(r.ms/1000).toFixed(0)} s, ${r.bag<=7?"with the endings solved":"the strongest candidates followed "+AHEAD[r.level]}.`;
 // ---- moves ----
 function commit(who,m){const r=who?G.en:G.me;if(m.type===0){cells(m).forEach(([s,t])=>{G.board[s]=t;r.splice(r.indexOf(t&64?0:t),1)});G.s[who]+=m.score;G.zeros=0;draw(r)}else{G.zeros++;if(m.type===1){const th=m.t.slice(0,m.np);th.forEach(t=>r.splice(r.indexOf(t),1));draw(r);G.bag.push(...th)}}

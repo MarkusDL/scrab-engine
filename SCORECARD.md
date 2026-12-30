@@ -107,3 +107,44 @@ Search settings, compared on the same positions (win chance per move against the
 ## Luck correction
 
 From v5 on, matches also record how lucky every draw was: the drawn rack is compared with 14 redraws from the same bag, each judged by its best play and by ten short playouts. The expected value of that difference is zero, so subtracting it cannot favour either side. It reduces the variance of the win rate about 2.4 times and of the margin about 2.9 times. See `Luck` in `tools/match.cpp` and `tools/stat.py`.
+
+## Version 6
+
+- **Player classes.** Ten classes from strong engine to beginner, each a mix of 16 decision styles fitted on recorded games. The class is identified from the plays, including the ones not made, and carried from game to game.
+- **Skill used in the lookahead.** Simulated replies come at the opponent's level, and the points they are likely to give up later count beyond the last simulated move.
+- **Depth.** Levels of 2 moves, 4 moves, 10 moves and the end of the game, combined by precision.
+- **Threads.** The native engine uses any number of cores for inference, simulation and endgames (1.75x the simulations on 2 cores).
+
+### Tile inference by player type (bits, games not used for the fit)
+
+| Opponent | Single style mix (v5) | Fitted class |
+| --- | --- | --- |
+| Chases points | 0.04 | 1.40 |
+| Casual player, limited vocabulary | -0.16 | 0.27 |
+| Overlooks 90% of plays | 0.23 | 0.69 |
+| Beginner | -0.61 | 0.44 |
+| Expert human stand-in | 1.38 | 1.33 |
+| Macondo | 0.81 | 0.80 |
+
+These are single turns with the class known. In live play the class has to be recognised first, so early turns do less well.
+
+### What each idea is worth (win chance per move, same positions)
+
+| Idea | Positions | Result |
+| --- | --- | --- |
+| Weaker simulated replies against a casual player | 164 | -0.02% ± 0.10, nothing |
+| The same, plus points given up beyond the lookahead | 325 | +0.09% ± 0.09 (+0.19% ± 0.16 when behind) |
+| Cost of taking a perfect player for one who misses 40% | 214 | -0.03% ± 0.06, nothing |
+| 10 moves and end of game, first version, against 4 moves (10 s) | 410 | -0.07% ± 0.05, worse |
+| 10 moves and end of game, weighted by precision (10 s) | 438 | +0.02% ± 0.04, no difference |
+
+### Against stand-ins for human players
+
+Fixed random vocabularies (longer words less known), words also overlooked, a preference for points over good leaves. These are models, not real people. Our limit was 0.6 s per move.
+
+| Stand-in | Games | Our win rate | Average margin |
+| --- | --- | --- | --- |
+| Expert | 46 | 73.9% ± 12.1 | +49 |
+| Club player | 44 | 90.9% ± 8.2 | +129 |
+| Casual player | 40 | 97.5% ± 4.9 | +165 |
+| Beginner | 34 | 100% (34 of 34) | +273 |
