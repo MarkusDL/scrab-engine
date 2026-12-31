@@ -28,6 +28,7 @@ Both engines choose a move in the same position without being told the previous 
 | --- | --- | --- | --- | --- |
 | 5 s / 5 s | 3.4 s / 4.9 s | 344 | 42% | **+0.50% ± 0.17** |
 | 20 s / 20 s | 10.1 s / 8.4 s | 102 | 25% | +0.14% ± 0.32 |
+| 20 s / 20 s, with v7 positions added | 11.0 s / 11.3 s | 305 | 26% | +0.10% ± 0.16 |
 
 At 20 s there is no clear difference in move choice, so the lead measured at 5 s should not be assumed at longer times. No full match at 20 s or more has been played yet. The play-outs use our own simple player, which could favour our way of choosing.
 
@@ -198,3 +199,42 @@ So the better estimates have not been shown to win more games. Any gain is small
 | Kept tiles guessed after an opponent's swap | 25%, against 20% by chance (95 swaps) |
 | Best swap ranked past 8th among swaps | 0 of 312 long searches that chose a swap |
 | Best swap ranked past the 40th move, so v6 never looked at it | 17 of 312 |
+
+## How far away is 75%?
+
+Measured on 31 December 2026 on a 2.8 GHz Xeon, both engines rebuilt for it. "Luck-corrected" is the best estimate.
+
+### Against a player that never looks ahead
+
+It knows every word and always takes the best simple value (points plus the value of the tiles kept).
+
+| Engine | Limit per move | Games | Win rate | Luck-corrected | Margin, luck-corrected |
+| --- | --- | --- | --- | --- | --- |
+| Ours, v7 | 5 s | 74 | 59.5% ± 9.9 | 63.6% ± 9.3 | +24.4 ± 12.1 |
+| Ours, v7 | 1.5 s | 192 | 64.6% ± 6.0 | 62.6% ± 4.0 | +16.3 ± 6.5 |
+| Macondo, all defaults | 5 s | 104 | 56.7% ± 8.9 | 58.0% ± 6.7 | +9.3 ± 12.4 |
+| Macondo, all defaults | 1.5 s | 136 | 39.7% ± 7.8 | 40.6% ± 4.5 | -51.9 ± 11.0 |
+
+Neither engine wins 75% even against this simple player, so 75% against another strong engine is not realistic in single games.
+
+**Macondo needs time.** With all its defaults and only 1.5 s it plays worse than the simple player (`tools/maccheck.cpp`: it gives up 3.3 to 5.1 points of simple value a move, against 1.6 to 2.6 at 5 s). No match in this file used those settings. The older 1.5 s matches used 40 candidates, but may flatter us for the same reason.
+
+### What each kind of improvement could add
+
+Played move by move against Macondo (0.3 s, 40 candidates), judged from the real position.
+
+| Our engine gets | Games | Win chance added per game |
+| --- | --- | --- |
+| Perfect knowledge of the tiles the opponent kept (the most any inference can reach) | 114 | +1.6% ± 2.8 |
+| Sight of the whole rack, freshly drawn tiles included (cheating) | 34 | +27.8% ± 11.0 |
+| Ten times more thinking time (0.6 s to 6 s) | 58 | +1.2% ± 4.0 |
+
+Almost all the value of the hidden rack is in tiles just drawn from the bag, which no play can reveal.
+
+### Tried: simulating the opponent's own choice
+
+For each possible rack, simulate the options the opponent had and ask whether it would have chosen the play we saw. On 326 recorded Macondo turns this adds +0.19 ± 0.10 bits to 0.78 (held out). It costs several seconds a move, and perfect knowledge of the same tiles is worth only a point or two, so it was not added. See `tools/simev.cpp`.
+
+### Matches instead of games
+
+At 55.5% a game, the chance of winning a best-of-37 match is 75%. Best of 7 gives 62%, best of 15 gives 67%.

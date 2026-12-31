@@ -1,0 +1,6 @@
+D 174 54 17 0.978000 0.370258 218.0460 13965.8993 | B over A per game: win +5.75 ±8.02 %, points +12.83 ±13.63 | moves 174 differ 54 games 17 | by phase (per move) early +0.48 mid -0.02 late +2.03
+D 168 48 16 0.308000 0.282868 79.1400 8166.2932 | B over A per game: win +1.92 ±6.56 %, points +4.95 ±11.07 | moves 168 differ 48 games 16 | by phase (per move) early -0.15 mid -0.05 late +1.43
+D 238 77 22 -0.281000 0.774017 -26.3527 38765.5879 | B over A per game: win -1.28 ±8.34 %, points -1.20 ±17.54 | moves 238 differ 77 games 22 | by phase (per move) early -0.04 mid -0.02 late -0.52
+D 209 72 21 0.422000 0.487770 163.7707 19479.4439 | B over A per game: win +2.01 ±7.06 %, points +7.80 ±13.03 | moves 209 differ 72 games 21 | by phase (per move) early +0.61 mid +0.20 late -0.67
+D 221 71 20 0.496000 0.181133 190.2107 16926.4017 | B over A per game: win +2.48 ±3.96 %, points +9.51 ±12.75 | moves 221 differ 71 games 20 | by phase (per move) early +0.44 mid -0.19 late +0.71
+D 198 70 18 -0.123667 0.484709 -95.6080 25446.0240 | B over A per game: win -0.69 ±6.33 %, points -5.31 ±17.37 | moves 198 differ 70 games 18 | by phase (per move) early +0.26 mid -0.61 late +0.56

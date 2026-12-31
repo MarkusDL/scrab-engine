@@ -1,0 +1,2 @@
+D 180 82 17 3.872667 1.441143 1050.2587 35316.8984 | B over A per game: win +22.78 ±14.50 %, points +61.78 ±21.67 | moves 180 differ 82 games 17 | by phase (per move) early +2.35 mid +0.63 late +5.53
+D 179 80 17 5.588333 2.174041 1070.7747 38070.9018 | B over A per game: win +32.87 ±17.50 %, points +62.99 ±22.50 | moves 179 differ 80 games 17 | by phase (per move) early +1.65 mid +2.86 late +7.30
