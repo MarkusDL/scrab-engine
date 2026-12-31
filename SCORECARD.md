@@ -15,9 +15,10 @@ Macondo is built from its public source (Zig engine, December 2026) with its wor
 | v4 | `go auto`, all defaults | 5 s / 5 s | 3.14 s / 4.19 s | 78 | 54.5% ± 11.1 | +17.7 |
 | v5 | `go auto`, all defaults | 5 s / 5 s | 3.38 s / 4.42 s | 196 | 57.4% ± 5.9 (luck-corrected 57.6% ± 5.3) | +22.8 (corrected +24.4 ± 9.7) |
 | v6 | `go auto`, all defaults | 5 s / 5 s | 2.94 s / 4.17 s | 228 | 52.6% ± 5.6 (luck-corrected 52.1% ± 4.9) | +14.5 (corrected +12.4 ± 8.1) |
-| **v3 to v6 together** | `go auto`, all defaults | 5 s / 5 s | about 3.2 s / 4.3 s | 580 | **55.6% ± 3.5** | +17.9 ± 7.8 |
+| v7 (corrected word list for both) | `go auto`, all defaults | 5 s / 5 s | not recorded, match stopped early | 88 | 55.1% ± 10.3 (luck-corrected 51.6% ± 7.5) | +10.6 (corrected +2.8 ± 13.6) |
+| **v3 to v7 together** | `go auto`, all defaults | 5 s / 5 s | about 3.2 s / 4.3 s | 668 | **55.5% ± 3.3** | |
 
-v3 to v6 are not distinguishable on this many games. v6 scored lower than v5, so its changes were checked one by one on the same positions: reading a strong player as slightly weaker costs nothing (+0.02% ± 0.11, 513 positions), Macondo was never treated as weak, and the new depth weighting makes no measurable difference (-0.06% ± 0.13, 119 positions). At these settings the chance that this engine is the stronger one is about 99.9%.
+v3 to v7 are not distinguishable on this many games. v6 scored lower than v5, so its changes were checked one by one on the same positions: reading a strong player as slightly weaker costs nothing (+0.02% ± 0.11, 513 positions), Macondo was never treated as weak, and the new depth weighting makes no measurable difference (-0.06% ± 0.13, 119 positions). At these settings the chance that this engine is the stronger one is about 99.9%.
 
 ### Same positions, both engines
 
@@ -149,3 +150,50 @@ Fixed random vocabularies (longer words less known), words also overlooked, a pr
 | Club player | 44 | 90.9% ± 8.2 | +129 |
 | Casual player | 40 | 97.5% ± 4.9 | +165 |
 | Beginner | 34 | 100% (34 of 34) | +273 |
+
+## Version 7
+
+- **Word list.** Checked against Collins Scrabble Words 2024 (280,887 words). The old list missed 11,714 of them, including OK, EW, ZE, ZEN and VAX, and had 697 that are not valid. The new one has 270,476 words, none invalid, and every two- and three-letter word. 10,411 longer words are still missing. Leave values and win table were retrained on it (+0.21 points a game ± 0.16, 190,713 pairs of fast games).
+- **Rack estimation.** Twelve player classes built from 35 decision styles, using score, value, points conceded, and how familiar a word is. Fitted on Macondo, on stand-in players and on 50 player-games by strong people.
+- **Swaps.** The estimate now counts every swap of the size it saw, knows that tiles we threw back were not on the opponent's rack, and never looks at which letters were swapped. The best four swaps are always searched when their simple value is within 15 points of the best move.
+
+### Tile inference, old and new (bits, higher is better)
+
+The player has to be recognised from the plays. The styles were fitted on the same recordings, so expect slightly less on new players.
+
+| Player | v6 | v7 |
+| --- | --- | --- |
+| Strong people, real games | 0.70 | **0.84** |
+| Macondo, first set | 0.93 | **1.03** |
+| Macondo, second set | 0.78 | 0.79 |
+| Regular player, everyday words | 0.82 | **1.05** |
+| Occasional player | 0.44 | 0.51 |
+| Beginner | 0.43 | 0.45 |
+| Limited vocabulary | 1.11 | **1.35** |
+| Overlooks 90% of plays | 0.39 | **0.70** |
+| Always takes the most points | 1.13 | 1.03 |
+
+Each number has an interval of about ± 0.12 to 0.18. The two versions see the same turns.
+
+### Does it win more? v6 against v7, move by move
+
+Both choose a move with only public information. Where they differ, both moves are played out from the real position.
+
+| Opponent | Games | Win chance gained per game | Points per game |
+| --- | --- | --- | --- |
+| Macondo | 131 | -0.7% ± 4.1 | -1.7 ± 5.8 |
+| Macondo, last 16 tiles in the bag and fewer | 331 | +0.3% ± 1.6 | +0.4 ± 2.3 |
+| Regular player, everyday words | 182 | +1.0% ± 2.2 | -0.4 ± 4.1 |
+
+So the better estimates have not been shown to win more games. Any gain is smaller than these tests can see.
+
+### Swaps and the 50-point bonus
+
+| Check | Result |
+| --- | --- |
+| Plays scored again by a separate checker, bonus included | 751,524, no errors |
+| Legal swaps, tile counts, swap only with 7 or more tiles in the bag | 15,576 positions, no errors |
+| Chance given to racks we know are impossible after our own swap | 11.4% before, 0% now |
+| Kept tiles guessed after an opponent's swap | 25%, against 20% by chance (95 swaps) |
+| Best swap ranked past 8th among swaps | 0 of 312 long searches that chose a swap |
+| Best swap ranked past the 40th move, so v6 never looked at it | 17 of 312 |
