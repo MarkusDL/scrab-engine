@@ -181,7 +181,8 @@ Both choose a move with only public information. Where they differ, both moves a
 
 | Opponent | Games | Win chance gained per game | Points per game |
 | --- | --- | --- | --- |
-| Macondo | 131 | -0.7% ± 4.1 | -1.7 ± 5.8 |
+| Macondo, 1.5 s a move | 58 | -0.34% ± 3.45 | -2.26 ± 6.75 |
+| Macondo, 0.5 s a move | 131 | -0.7% ± 4.1 | -1.7 ± 5.8 |
 | Macondo, last 16 tiles in the bag and fewer | 331 | +0.3% ± 1.6 | +0.4 ± 2.3 |
 | Regular player, everyday words | 182 | +1.0% ± 2.2 | -0.4 ± 4.1 |
 
