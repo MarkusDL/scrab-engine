@@ -97,6 +97,10 @@ struct Anag{ std::vector<u64> bits; std::vector<u32> tag,ref; std::vector<u8> po
   inline u32 get(u64 x)const{ u32 t=(u32)x|1,p=(x>>45)&m; while(tag[p]){ if(tag[p]==t)return ref[p]; p=(p+1)&m; } return 0; }
 } AN;
 static void bgBuild(const std::vector<std::vector<u8>>&w){BG.build(w);AN.build(w);}
+// How familiar a word is to people: 0 (never seen in ordinary text) to 7 (everyday)
+struct Fam{ std::vector<u32> tab; u32 m=0; static u64 h(const u8*w,int n){ u64 x=1469598103934665603ull; for(int i=0;i<n;i++)x=(x^(w[i]&31))*1099511628211ull; x^=x>>29; return x*0x9E3779B97F4A7C15ull; }
+  void build(const std::vector<std::vector<u8>>&w,const u8*f,size_t n){ m=(1u<<20)-1; tab.assign(m+1,0); for(size_t i=0;i<w.size()&&i<n;i++){ u64 x=h(w[i].data(),w[i].size()); u32 p=(x>>40)&m; while(tab[p])p=(p+1)&m; tab[p]=((u32)x&~7u)|(f[i]&7)|0x80000000u; } }
+  int get(const u8*w,int n)const{ if(tab.empty())return 3; u64 x=h(w,n); u32 p=(x>>40)&m,t=((u32)x&~7u)|0x80000000u; while(tab[p]){ if((tab[p]&~7u)==t)return tab[p]&7; p=(p+1)&m; } return 0; } } FM;
 static bool isWord(const u8*w,int n){ u32 s=G.root; for(int i=n-1;i>0;i--){ s=G.child(s,w[i]); if(!s)return false;} return G.acc(s)>>w[0]&1; }
 
 // ---------- leaves ----------
@@ -108,6 +112,7 @@ static inline u32 leaveRank(const u8*c){ // multiset of <=6 tiles, padded with s
 static inline int leaveVal(const u8*c){ return LV.empty()?0:LV[leaveRank(c)]; }
 
 // ---------- board ----------
+struct Move; struct Board;
 static u64 ZB[NS][128], ZR[2][32][16], ZS[4]; static u8 NB[NS][4];
 static void initZob(){ Rng r(99); for(auto&a:ZB)for(auto&x:a)x=r.next(); for(auto&a:ZR)for(auto&b:a)for(auto&x:b)x=r.next(); for(auto&x:ZS)x=r.next(); }
 struct Move{ int eq; int16_t score; u8 type,dir,line,start,len,np; u8 idx; u8 t[15]; }; // type 0 play,1 exchange,2 pass. for exchange t[] = tiles thrown (np)
@@ -137,6 +142,8 @@ struct Board{
     for(int d=0;d<2;d++)for(int l=0;l<N;l++)for(int c=0;c<N;c++){xs[d][l*N+c]=-1;cs[d][l*N+c]=~0u;calc(d,l,c);} }
 };
 
+// familiarity of the main word and of the least familiar cross word (7 if none)
+static void famOf(const Board&b,const Move&m,int&main,int&cross){ u8 w[15]; const u8*q=b.sq[m.dir]+m.line*N; for(int i=0;i<m.len;i++)w[i]=(m.t[i]?m.t[i]:q[m.start+i])&31; main=FM.get(w,m.len); cross=7; for(int i=0;i<m.len;i++)if(m.t[i]){ const u8*x=b.sq[1-m.dir]+(m.start+i)*N; int a=m.line,e=m.line; while(a>0&&x[a-1])a--; while(e<N-1&&x[e+1])e++; if(a==e)continue; int n=0; for(int k=a;k<=e;k++)w[n++]=(k==m.line?m.t[i]:x[k])&31; cross=std::min(cross,FM.get(w,n)); } }
 // ---------- positional features of the squares a play fills (independent of the letters) ----------
 struct PosF{ static const int NF=24;
   // Lanes: from each newly filled square, how far away along the crossing line is the nearest open premium, with nothing in between?

@@ -2,10 +2,12 @@
 #pragma once
 #include "engine.hpp"
 #include <string>
+#include "styles.hpp"
 static const int WS_=300; static std::vector<u16> WT; // win table [unseen 0..100][spread+300], mover to act, 0..65535
 static float winP(int unseen,float s){ if(WT.empty()){ return 1/(1+std::exp(-s/(8+6*std::sqrt((float)unseen)*.7f))); } unseen=std::min(unseen,100); s=std::max(-299.f,std::min(298.99f,s)); int i=(int)std::floor(s); float f=s-i; const u16*w=&WT[unseen*(2*WS_+1)+i+WS_]; return (w[0]*(1-f)+w[1]*f)/65535.f; }
 
 struct Pos{ u8 sq[NS]; Rack me; int oppN=7, spread=0, zeros=0; // spread from the mover's side
+  Rack thrown; // tiles we put back in the bag on our previous turn: the opponent's last rack cannot have held them
   bool hasLast=false; Move last; // opponent's previous move
   void unseen(Rack&u)const{ u=Rack(); for(int t=0;t<=cfg.A;t++){u.c[t]=cfg.count[t]-me.c[t];} for(int i=0;i<NS;i++)if(sq[i])u.c[sq[i]&BLANK?0:sq[i]]--; for(int t=0;t<=cfg.A;t++)u.n+=(int8_t)u.c[t]; } };
 
@@ -51,30 +53,33 @@ struct Endgame{
 struct Arm{ Move m; std::vector<float> u; double su=0,ssp=0,sopp=0,sown=0; bool alive=true; float prior=0; };
 struct Sample{ float u; float sp,opp,own; };
 struct Sim{
-  void setDrift(){ drift=0; if(oLoss>=0)drift=oLoss; else if(useLevel){ for(int c=0;c<NC;c++)drift+=skill.q[c]*lossOf(c); drift=std::max(0.0,drift-4.2)*driftK; } }
+  void setDrift(){ drift=0; if(oLoss>=0)drift=oLoss; else if(useLevel){ for(int c=0;c<NC;c++)drift+=skill.q[c]*lossOf(c); drift=std::max(0.0,drift-5.2)*driftK; } }
   Pos p; Board b0; Rack un; int bag=0; Endgame eg; Gen g; int plies=2; int egDepth=0,egWidth=8; long egNodes=0; bool useInfer=true;
   // --- what the opponent holds ---
   // Every sampled holding is weighted by how likely it makes the play we saw, compared with every other play it allowed.
   // Several kinds of player are considered at once: soft choosers (temperature tau, in points) and players who
   // overlook plays (each better play is missed with probability 1-f). The mix is learned during the game.
-  static const int NK=16; // 0-6 soft choosers by equity, 7-10 overlook plays, 11-12 soft choosers by points only, 13-15 overlook plays and chase points
-  static double tauOf(int k){ static const double T[7]={1,2.2,4.5,8,15,30,80}; return T[k]; } static double findOf(int k){ static const double F[4]={0.75,0.45,0.2,0.07}; return F[k]; }
-  // Player classes, each a mix of decision styles fitted on recorded games:
-  // 0 strong engine, 1 best simple move, 2 slightly erratic, 3 expert human, 4 knows all words but chases points,
-  // 5 overlooks 60%, 6 club player, 7 casual player, 8 overlooks 90%, 9 beginner
-  static const int NC=10; static const double*mixOf(int c){ static const double M[NC][NK]={
-      {0.138,0.404,0.124,0.005,0.003,0.002,0.002,0.126,0.036,0.020,0.013,0.006,0.003,0.103,0.008,0.007},
-      {0.680,0.028,0.007,0.004,0.003,0.003,0.003,0.089,0.018,0.007,0.004,0.020,0.004,0.118,0.006,0.004},
-      {0.116,0.294,0.219,0.020,0.009,0.007,0.006,0.040,0.024,0.016,0.016,0.030,0.013,0.152,0.018,0.021},
-      {0.075,0.038,0.008,0.004,0.003,0.003,0.003,0.356,0.121,0.024,0.007,0.010,0.004,0.327,0.010,0.006},
-      {0.227,0.020,0.007,0.004,0.003,0.003,0.003,0.032,0.010,0.006,0.004,0.021,0.004,0.646,0.006,0.004},
-      {0.045,0.033,0.012,0.007,0.005,0.004,0.004,0.055,0.474,0.037,0.010,0.010,0.005,0.279,0.013,0.008},
-      {0.036,0.027,0.010,0.005,0.004,0.004,0.004,0.053,0.114,0.049,0.011,0.009,0.005,0.638,0.024,0.008},
-      {0.011,0.011,0.009,0.006,0.004,0.004,0.004,0.013,0.035,0.133,0.018,0.007,0.005,0.253,0.457,0.033},
-      {0.016,0.015,0.014,0.010,0.007,0.006,0.006,0.029,0.046,0.246,0.400,0.008,0.007,0.095,0.063,0.031},
-      {0.008,0.009,0.010,0.008,0.007,0.006,0.005,0.009,0.014,0.029,0.041,0.006,0.008,0.037,0.026,0.775}}; return M[c]; }
+  // Decision styles. 0..27: four learned ways of weighing a play (strong human, engine, regular player, beginner), each at seven
+  // degrees of precision. 28..31 overlook plays (by value), 32..34 overlook plays and chase points.
+  static const int NK=35; static double findOf(int k){ static const double F[4]={0.75,0.45,0.2,0.07}; return F[k]; }
+  // Player classes, each a mix of decision styles fitted on recorded games: 0 strong engine, 1 strong human (real games), 2 best simple
+  // move, 3 slightly erratic, 4 expert with small gaps, 5 knows all words but chases points, 6 overlooks 60%, 7 regular player,
+  // 8 occasional player, 9 beginner, 10 overlooks 90%, 11 beginner with a tiny vocabulary
+  static const int NC=12; static const double*mixOf(int c){ static const double M[NC][NK]={
+      {0.0007,0.0010,0.0024,0.0073,0.0098,0.0065,0.0046,0.0007,0.0011,0.0053,0.2153,0.1193,0.1267,0.0272,0.0007,0.0007,0.0008,0.0010,0.0028,0.0084,0.0140,0.0007,0.0007,0.0007,0.0008,0.0010,0.0015,0.0019,0.0793,0.0394,0.1053,0.1294,0.0790,0.0024,0.0015},
+      {0.0025,0.0058,0.0115,0.0121,0.0250,0.0628,0.0333,0.0031,0.0088,0.0182,0.0231,0.0281,0.0142,0.0129,0.0021,0.0023,0.0030,0.0061,0.0345,0.0388,0.0213,0.0020,0.0021,0.0024,0.0029,0.0053,0.0312,0.0277,0.1909,0.0684,0.2050,0.0318,0.0369,0.0138,0.0101},
+      {0.0014,0.0015,0.0016,0.0019,0.0026,0.0050,0.0295,0.0014,0.0015,0.0018,0.0023,0.0032,0.0051,0.0097,0.0014,0.0014,0.0015,0.0016,0.0020,0.0028,0.0037,0.0014,0.0014,0.0014,0.0014,0.0015,0.0016,0.0016,0.8953,0.0031,0.0018,0.0015,0.0019,0.0016,0.0015},
+      {0.0024,0.0040,0.0181,0.2023,0.0899,0.0153,0.0109,0.0025,0.0048,0.0513,0.1502,0.0326,0.0168,0.0128,0.0020,0.0022,0.0026,0.0036,0.0078,0.0078,0.0059,0.0020,0.0021,0.0023,0.0025,0.0032,0.0043,0.0038,0.2314,0.0218,0.0125,0.0165,0.0419,0.0067,0.0034},
+      {0.0014,0.0016,0.0021,0.0027,0.0040,0.0081,0.0192,0.0015,0.0017,0.0026,0.0037,0.0058,0.0094,0.0126,0.0014,0.0014,0.0015,0.0017,0.0027,0.0067,0.0521,0.0014,0.0014,0.0014,0.0015,0.0018,0.0023,0.0029,0.6802,0.0690,0.0626,0.0033,0.0219,0.0042,0.0021},
+      {0.0013,0.0013,0.0016,0.0020,0.0033,0.0080,0.0331,0.0013,0.0014,0.0018,0.0026,0.0041,0.0063,0.0089,0.0013,0.0013,0.0013,0.0015,0.0024,0.0058,0.0177,0.0013,0.0013,0.0013,0.0013,0.0015,0.0020,0.0028,0.0064,0.0026,0.0017,0.0014,0.8652,0.0018,0.0014},
+      {0.0014,0.0015,0.0019,0.0027,0.0045,0.0066,0.0084,0.0014,0.0016,0.0024,0.0038,0.0061,0.0087,0.0100,0.0014,0.0014,0.0015,0.0017,0.0030,0.0080,0.0145,0.0014,0.0014,0.0014,0.0015,0.0017,0.0024,0.0033,0.0359,0.8345,0.0125,0.0026,0.0049,0.0024,0.0017},
+      {0.0008,0.0009,0.0010,0.0012,0.0016,0.0021,0.0022,0.0009,0.0009,0.0011,0.0015,0.0019,0.0021,0.0022,0.0008,0.0008,0.0009,0.0011,0.0020,0.0111,0.4660,0.0008,0.0008,0.0008,0.0009,0.0013,0.0043,0.0585,0.0062,0.1978,0.1367,0.0043,0.0787,0.0046,0.0016},
+      {0.0013,0.0015,0.0018,0.0020,0.0026,0.0034,0.0042,0.0013,0.0016,0.0019,0.0022,0.0026,0.0028,0.0033,0.0012,0.0013,0.0014,0.0020,0.0062,0.0947,0.0364,0.0012,0.0012,0.0013,0.0015,0.0026,0.0075,0.2907,0.0056,0.0124,0.0337,0.0305,0.2458,0.1721,0.0183},
+      {0.0013,0.0015,0.0019,0.0024,0.0032,0.0031,0.0036,0.0013,0.0016,0.0020,0.0025,0.0024,0.0022,0.0023,0.0012,0.0013,0.0015,0.0018,0.0038,0.0067,0.0083,0.0012,0.0013,0.0014,0.0016,0.0029,0.1181,0.1161,0.0038,0.0052,0.0190,0.0085,0.0043,0.4664,0.1942},
+      {0.0013,0.0017,0.0026,0.0035,0.0037,0.0035,0.0032,0.0014,0.0019,0.0032,0.0040,0.0043,0.0042,0.0037,0.0013,0.0013,0.0015,0.0019,0.0036,0.0046,0.0038,0.0013,0.0013,0.0014,0.0015,0.0022,0.0039,0.0058,0.0123,0.0196,0.2753,0.5722,0.0339,0.0065,0.0026},
+      {0.0025,0.0044,0.0047,0.0041,0.0028,0.0020,0.0017,0.0036,0.0044,0.0040,0.0031,0.0024,0.0021,0.0021,0.0019,0.0024,0.0042,0.0132,0.0049,0.0024,0.0018,0.0019,0.0021,0.0028,0.0050,0.0099,0.0055,0.0048,0.0027,0.0036,0.0052,0.0545,0.0080,0.0111,0.8080}}; return M[c]; }
   struct Skill{ double q[NC]; double p[NK]; Skill(){reset();} void blend(){ for(int k=0;k<NK;k++){p[k]=0;for(int c=0;c<NC;c++)p[k]+=q[c]*mixOf(c)[k];} }
-    static const double*prior(){ static const double I[NC]={.22,.10,.10,.15,.10,.09,.10,.07,.03,.04}; return I; }
+    static const double*prior(){ static const double I[NC]={.18,.12,.08,.08,.09,.06,.07,.12,.09,.05,.03,.03}; return I; }
     void reset(){ for(int c=0;c<NC;c++)q[c]=prior()[c]; blend(); }
     void learn(const double*ev,double pw){ double z=0; for(int c=0;c<NC;c++){double e=0;for(int k=0;k<NK;k++)e+=mixOf(c)[k]*ev[k]; q[c]*=std::pow(e+1e-9,pw); z+=q[c];} for(int c=0;c<NC;c++)q[c]=0.985*q[c]/z+0.015*prior()[c]; blend(); }
     void nextGame(){ for(int c=0;c<NC;c++)q[c]=0.8*q[c]+0.2*prior()[c]; blend(); } } skill, skill0; double learnPow=0.7;
@@ -87,49 +92,59 @@ struct Sim{
     if(!prevK||!useCarry)return 1; u8 l[7]; int n=0; for(int t=0;t<=cfg.A;t++)for(int j=0;j<R.c[t];j++)if(n<7)l[n++]=t; if(n!=7)return 1; double s=0; int c=0; for(int m=0;m<128;m++)if(__builtin_popcount(m)==prevK){ u8 q[32]={0}; for(int i=0;i<7;i++)if(m>>i&1)q[l[i]]++; s+=prevRho(q); c++; } return std::pow(s/c,carryPow); }
   std::vector<Move> iv; Gen ig;
   // What a play concedes: average best reply over a fixed set of racks, relative to the board average. Shared by all racks that allow the play.
-  bool autoRep=true,repFill=true; int repK=6; double sharp=0.75; int repN=0; double leafBlend=0.02; float lambda=0.4f; std::vector<Rack> repR; std::vector<Gen> repG; std::vector<std::pair<u64,float>> repC; float repBase=0; long repUsed=0;
+  bool autoRep=true,repFill=true; int repK=10; double sharp=0.75; int repN=0; double leafBlend=0.02; float lambda=0.4f; std::vector<Rack> repR; std::vector<Gen> repG; std::vector<std::pair<u64,float>> repC; float repBase=0; long repUsed=0;
   void repliesReady(u64 seed){ if(repN<=0)return; repR.clear(); if((int)repG.size()<repN)repG.resize(repN); repC.assign(1<<14,{0,0}); Rack pool=un; for(int t=0;t<=cfg.A;t++)for(int j=0;j<inferPlayed.c[t];j++)pool.add(t); u8 a[100]; int n=0; for(int t=0;t<=cfg.A;t++)for(int j=0;j<pool.c[t];j++)a[n++]=t; for(int t=0;t<=cfg.A;t++)for(int j=0;j<p.me.c[t];j++)a[n++]=t; Rng r(seed); 
     for(int i=0;i<repN;i++){ Rack q; for(int j=0;j<7;j++){std::swap(a[j],a[j+r.below(n-j)]);q.add(a[j]);} repR.push_back(q); repG[i].subsets(q,20,0); } repBase=concede(inferB); }
   float concede(const Board&b){ float s=0; for(int i=0;i<repN;i++){repG[i].run(b,0); s+=repG[i].best.eq/256.f;} return s/repN; }
   float concedeOf(const Move&m){ if(m.type)return 0; u64 h=inferB.hash|1; for(int i=0;i<m.len;i++)if(m.t[i]){int c=m.start+i;h+=ZB[m.dir?c*N+m.line:m.line*N+c][m.t[i]];} h|=1; auto&e=repC[(h>>30)&(repC.size()-1)]; if(e.first==h)return e.second; Board b=inferB; b.place(m); e={h,concede(b)-repBase}; repUsed++; return e.second; }
-  // probability of the observed play under each player type; for exchanges also picks which tiles were kept
-  void playProbs(const Rack&R,int obsEq,double*p,Rng*r,Part*pt){ iv.clear(); ig.subsets(R,inferBag,0); ig.run(inferB,&iv); if(repN>0){ const size_t K=std::min<size_t>(repK,iv.size()); std::partial_sort(iv.begin(),iv.begin()+K,iv.end(),[](const Move&x,const Move&y){return x.eq>y.eq;}); float sum=0; for(size_t i=0;i<K;i++){float z=concedeOf(iv[i]);sum+=z;iv[i].eq-=(int)(lambda*256*z);} if(repFill){int f=(int)(lambda*256*sum/K);for(size_t i=K;i<iv.size();i++)iv[i].eq-=f;} if(p_last.type==0)obsEq-=(int)(lambda*256*concedeOf(p_last)); }
-    static TLS float H[600]; memset(H,0,sizeof H); int bestE=-(1<<28); for(auto&m:iv)if(m.eq>bestE)bestE=m.eq; int nb=0; double pe[NK]; const bool ex=p_last.type==1; 
-    static TLS float ET[7][600]; static TLS bool init=false; if(!init){init=true; for(int k=0;k<7;k++)for(int g=0;g<600;g++)ET[k][g]=std::exp(-(g+0.5)/2/tauOf(k));}
-    int pick=-1; if(ex){ double tot=0; for(size_t i=0;i<iv.size();i++)if(iv[i].type==1&&iv[i].np==p_last.np){ double w=std::exp((iv[i].eq-bestE)/(256.0*4)); tot+=w; if(r->unit()*tot<w)pick=i; } if(pick<0){for(int k=0;k<NK;k++)p[k]=0;return;} obsEq=iv[pick].eq; }
-    for(auto&m:iv){ int g=(bestE-m.eq)>>7; if(g<600)H[g]++; if(m.eq>obsEq)nb++; } int g0=std::max(0,std::min(599,(bestE-obsEq)>>7));
-    for(int k=0;k<7;k++){ double Z=0; for(int g=0;g<600;g++)if(H[g])Z+=H[g]*ET[k][g]; p[k]=ET[k][g0]/Z; } for(int k=0;k<4;k++){ double f=findOf(k); p[7+k]=f*std::pow(1-f,nb); }
-    { int bs=0,os=ex?0:p_last.score,ns=0; for(auto&m:iv)bs=std::max(bs,(int)m.score); double Z1=0,Z2=0; for(auto&m:iv){ if(m.score>os)ns++; int g=bs-m.score; if(g<150){Z1+=std::exp(-g/2.5);Z2+=std::exp(-g/8.);} } p[11]=std::exp(-(bs-os)/2.5)/Z1; p[12]=std::exp(-(bs-os)/8.)/Z2; static const double F[3]={0.4,0.15,0.05}; for(int k=0;k<3;k++)p[13+k]=F[k]*std::pow(1-F[k],ns); }
-    for(int k=0;k<NK;k++)p[k]=p[k]*(1-leafBlend)+leafBlend/iv.size();
-    if(pt&&ex){ Rack q=R; takeTiles(q,iv[pick]); int z=0; for(int t=0;t<=cfg.A;t++)for(int j=0;j<q.c[t];j++)pt->t[z++]=t; } }
+  // Probability of the observed play under each style, compared with every play this rack allowed.
+  // For swaps only the number of tiles is known, so all swaps of that size count, and one of them is drawn to get the kept tiles.
+  std::vector<float> cn; 
+  void playProbs(const Rack&R,int obsEq,double*p,Rng*r,Part*pt){ iv.clear(); ig.subsets(R,inferBag,0); ig.run(inferB,&iv); const bool ex=p_last.type==1; const size_t K=repN>0?std::min<size_t>(repK,iv.size()):0; if(K)std::partial_sort(iv.begin(),iv.begin()+K,iv.end(),[](const Move&x,const Move&y){return x.eq>y.eq;});
+    float cm=0; cn.assign(K,0); for(size_t i=0;i<K;i++){cn[i]=concedeOf(iv[i]);cm+=cn[i];} float co=0; if(K){ if(!ex)co=concedeOf(p_last); cm=(cm+co)/(K+!ex); }
+    int bestE=-(1<<28),bestS=0; for(auto&m:iv){bestE=std::max(bestE,m.eq);bestS=std::max(bestS,(int)m.score);} 
+    auto util=[&](const Move&m,int eq,float con,float*u){ const float gap=(bestE-eq)/256.f; float f[14]; f[0]=-std::min(gap,4.f);f[1]=-std::min(std::max(gap-4,0.f),10.f);f[2]=-std::min(std::max(gap-14,0.f),60.f);f[3]=m.score*.1f; for(int k=4;k<14;k++)f[k]=0; if(m.type==0){ f[4]=-con*.2f; int fm=2,fc=7; if(gap<25||bestS-m.score<15)famOf(inferB,m,fm,fc); f[5]=fm==0;f[6]=fm==1||fm==2;f[7]=fc==0;f[8]=m.np==7;f[11]=m.np<=2;f[12]=m.len>=6&&m.np<7;f[13]=m.np==7&&fm==0; } else if(m.type==1)f[9]=1; else f[10]=1; for(int d=0;d<SD;d++){float x=0;for(int k=0;k<14;k++)x+=(float)SDIR[d][k]*f[k];u[d]=x;} };
+    static const int NB=600; static TLS float H[SD][NB],HX[SD][NB]; memset(H,0,sizeof H); static TLS float ET[SS][NB]; static TLS bool init=false; if(!init){init=true;for(int k=0;k<SS;k++)for(int g=0;g<NB;g++)ET[k][g]=std::exp(-(g+.5)*.05*SSC[k]);} if(ex)memset(HX,0,sizeof HX);
+    static TLS std::vector<float> U; U.resize(iv.size()*SD); float um[SD]; for(float&x:um)x=-1e9; for(size_t i=0;i<iv.size();i++){ util(iv[i],iv[i].eq,i<K?cn[i]-cm:0,&U[i*SD]); for(int d=0;d<SD;d++)um[d]=std::max(um[d],U[i*SD+d]); } float uo[SD]; if(!ex){ util(p_last,obsEq,K?co-cm:0,uo); for(int d=0;d<SD;d++)um[d]=std::max(um[d],uo[d]); }
+    for(size_t i=0;i<iv.size();i++)for(int d=0;d<SD;d++){ int g=(int)((um[d]-U[i*SD+d])*20); if(g<NB){H[d][g]++; if(ex&&iv[i].type==1&&iv[i].np==p_last.np)HX[d][g]++;} }
+    for(int d=0;d<SD;d++)for(int k=0;k<SS;k++){ double Z=0,X=0; for(int g=0;g<NB;g++)Z+=H[d][g]*ET[k][g]; if(ex){for(int g=0;g<NB;g++)X+=HX[d][g]*ET[k][g];} else X=std::exp(-(um[d]-uo[d]+.025)*SSC[k]); p[d*SS+k]=std::min(1.0,X/Z); }
+    int pick=-1,nb=0,ns=0,xc=0; if(ex){ double tot=0; int bx=-(1<<28); for(size_t i=0;i<iv.size();i++)if(iv[i].type==1&&iv[i].np==p_last.np){ xc++; bx=std::max(bx,iv[i].eq); double w=std::exp((iv[i].eq-bestE)/(256.0*2.5)); tot+=w; if(r&&r->unit()*tot<w)pick=i; } if(!xc){for(int k=0;k<NK;k++)p[k]=0;return;} obsEq=bx; }
+    const int os=ex?0:p_last.score; for(auto&m:iv){ if(m.eq>obsEq)nb++; if(m.score>os)ns++; } for(int k=0;k<4;k++){ double f=findOf(k); p[28+k]=f*std::pow(1-f,nb); } { static const double F[3]={0.4,0.15,0.05}; for(int k=0;k<3;k++)p[32+k]=F[k]*std::pow(1-F[k],ns); }
+    for(int k=0;k<NK;k++)p[k]=p[k]*(1-leafBlend)+leafBlend*(ex?xc:1)/iv.size();
+    if(pt&&ex&&pick>=0){ Rack q=R; takeTiles(q,iv[pick]); int z=0; for(int t=0;t<=cfg.A;t++)for(int j=0;j<q.c[t];j++)pt->t[z++]=t; } }
   Move p_last; double lastEv[NK]={0};
   bool inferSetup(){ if(!p.hasLast||p.last.type==2||un.n<=7)return false; p_last=p.last; inferPlayed=Rack(); inferB.clear(); memcpy(inferB.sq[0],p.sq,NS); if(p.last.type==0){ const Move&m=p.last; for(int i=0;i<m.len;i++)if(m.t[i]){int c=m.start+i; inferB.sq[0][m.dir?c*N+m.line:m.line*N+c]=0; inferPlayed.add(m.t[i]&BLANK?0:m.t[i]);} } inferB.rebuild(); inferBag=p.last.type==0?un.n+inferPlayed.n-7:un.n-7; return true; }
-  double weightOf(const Rack&R,const Rack&kept,Rng*r,Part*pt,double*pk){ int e=p.last.type==0?p.last.score*UNIT+(inferBag>0&&kept.n<=6?leaveVal(kept.c):0):0; playProbs(R,e,pk,r,pt); if(oldModel&&p.last.type==0){int b=-(1<<28);for(auto&m:iv)b=std::max(b,m.eq);return std::exp(-std::max(0,b-e)/1280.0)+0.004;} double w=0; for(int k=0;k<NK;k++)w+=skill.p[k]*pk[k]; if(sharp!=1)w=std::pow(w,sharp); return w*carryOf(R); }
+  double weightOf(const Rack&R,const Rack&kept,Rng*r,Part*pt,double*pk){ int e=p.last.type==0?p.last.score*UNIT+(inferBag>0&&kept.n<=6?leaveVal(kept.c):0):0; playProbs(R,e,pk,r,pt); if(oldModel&&p.last.type==0){int b=-(1<<28);for(auto&m:iv)b=std::max(b,m.eq);return std::exp(-std::max(0,b-e)/1280.0)+0.004;} double w=0; for(int k=0;k<NK;k++)w+=skill.p[k]*pk[k]; if(sharp!=1)w=std::pow(w,sharp); return w*carryOf(R)*thrownRatio(R); }
+  // hypergeometric correction: chance of this rack from the unseen tiles without the ones we threw, relative to all unseen tiles
+  bool useThrown=true,adapt=true; double thrownRatio(const Rack&R)const{ if(!p.thrown.n||!useThrown)return 1; double x=1; for(int t=0;t<=cfg.A;t++)if(p.thrown.c[t]){ int U=un.c[t]+inferPlayed.c[t],T=std::min<int>(p.thrown.c[t],U),r=R.c[t]; for(int j=0;j<r;j++)x*=U-j>0?std::max(0.0,(double)(U-T-j)/(U-j)):0; } return x; }
   double logRatio(const Rack&kept){ Rack R=kept; for(int t=0;t<=cfg.A;t++)for(int j=0;j<inferPlayed.c[t];j++)R.add(t); double pk[NK]; Skill now=skill; skill=skillBefore; auto pv=prev; prev=prevOld; int k=prevK; prevK=prevKOld; std::swap(prevTile,prevTileOld); double w=weightOf(R,kept,0,0,pk); std::swap(prevTile,prevTileOld); prev=pv; prevK=k; skill=now; return std::log2(std::max(1e-9,w)/meanW); }
   Skill skillBefore; std::vector<std::pair<u32,float>> prevOld; int prevKOld=0; float prevTileOld[32][8];
   void infer(double ms,u64 seed,int maxN=100000){
     if(!useInfer||!inferSetup()){ prevK=0; prev.clear(); return; } const bool play=p.last.type==0; int k=7-p.last.np; skillBefore=skill; prevOld=prev; prevKOld=prevK; memcpy(prevTileOld,prevTile,sizeof prevTile);
-    Rng r(seed); if(autoRep)repN=ms>=250?8:0; repliesReady(seed^0x77); u8 a[100]; int n=0; for(int t=0;t<=cfg.A;t++)for(int j=0;j<un.c[t];j++)a[n++]=t; double end=nowMs()+ms,tot=0,tot2=0; double ev[NK]={0}; for(double&x:lastEv)x=0; std::vector<std::pair<u32,float>> raw; double pc[32][8]={},qc[32][8]={}; if(k<=0)maxN=std::min(maxN,60);
-    int cnt=0; for(int it=0;it<maxN&&((it&3)||nowMs()<end);it++){ int need=play?k:7; for(int i=0;i<need;i++)std::swap(a[i],a[i+r.below(n-i)]); Rack q=inferPlayed,kept; Part pt; for(int i=0;i<need;i++){q.add(a[i]); if(play){kept.add(a[i]);pt.t[i]=a[i];}} double pk[NK]; double w=weightOf(q,kept,&r,&pt,pk), cr=carryOf(q); for(int z=0;z<NK;z++)ev[z]+=pk[z]*cr; if(!play){kept=Rack();for(int i=0;i<k;i++)kept.add(pt.t[i]);}
-      tot+=w;tot2+=w*w;cnt++; parts.push_back(pt);cum.push_back(tot); if(k>0&&k<=6){ raw.push_back({leaveRank(kept.c),(float)w}); for(int t=0;t<=cfg.A;t++){int c=std::min<int>(kept.c[t],7);pc[t][c]+=1;qc[t][c]+=w;} } }
-    meanW=tot/std::max(1,cnt); ess=tot2>0?tot*tot/tot2:0; partN=std::max(0,k); if(cnt<30||k<=0||tot<=0){parts.clear();cum.clear();partN=0;}
-    for(int i=0;i<NK;i++)lastEv[i]=cnt?ev[i]/cnt:0;
+    Rng r(seed); if(autoRep)repN=ms>=250?8:0; repliesReady(seed^0x77); u8 a[100],a2[8]; int n=0; for(int t=0;t<=cfg.A;t++)for(int j=0;j<un.c[t];j++)a[n++]=t; double end=nowMs()+ms,tot=0,tot2=0; double ev[NK]={0}; for(double&x:lastEv)x=0; struct Raw{u32 r;float w,i;}; std::vector<Raw> raw; double pc[32][8]={},qc[32][8]={}; if(k<=0)maxN=std::min(maxN,60);
+    int cnt=0; const int need=play?k:7; double wsum=0,tm[32]={0},t0[32]={0},tilt[32]; bool tilted=false; int next=150; u8 rc[32]; // adaptive importance sampling
+    for(int it=0;it<maxN&&((it&3)||nowMs()<end);it++){ double iw=1; if(!tilted)for(int i=0;i<need;i++)std::swap(a[i],a[i+r.below(n-i)]); else { memcpy(rc,un.c,32); double tot2_=0; int left=n; for(int t=0;t<=cfg.A;t++)tot2_+=rc[t]*tilt[t]; for(int i=0;i<need;i++){ double x=r.unit()*tot2_; int t=0; for(int z=0;z<=cfg.A;z++)if(rc[z]){t=z; if((x-=rc[z]*tilt[z])<0)break;} iw*=tot2_/(left*tilt[t]); a2[i]=t; rc[t]--;left--; tot2_-=tilt[t]; } }
+      const u8*a_=tilted?a2:a; Rack q=inferPlayed,kept; Part pt; for(int i=0;i<need;i++){q.add(a_[i]); if(play){kept.add(a_[i]);pt.t[i]=a_[i];}} double pk[NK]; double w=weightOf(q,kept,&r,&pt,pk), cr=carryOf(q)*thrownRatio(q); for(int z=0;z<NK;z++)ev[z]+=pk[z]*cr*iw; wsum+=iw; w*=iw; for(int i=0;i<need;i++){tm[a_[i]]+=w;t0[a_[i]]+=iw;} if(!play){kept=Rack();for(int i=0;i<k;i++)kept.add(pt.t[i]);}
+      tot+=w;tot2+=w*w;cnt++; parts.push_back(pt);cum.push_back(tot); if(k>0&&k<=6){ raw.push_back({leaveRank(kept.c),(float)w,(float)iw}); for(int t=0;t<=cfg.A;t++){int c=std::min<int>(kept.c[t],7);pc[t][c]+=iw;qc[t][c]+=w;} }
+      if(adapt&&cnt==next&&need>0&&tot>0){ next*=3; tilted=true; double z=0,z0=0; for(int t=0;t<=cfg.A;t++){z+=tm[t];z0+=t0[t];} for(int t=0;t<=cfg.A;t++)tilt[t]=std::min(4.0,std::max(0.25,std::pow((tm[t]/z+0.004)/(t0[t]/z0+0.004),0.8))); } }
+    meanW=tot/std::max(1e-9,wsum); ess=tot2>0?tot*tot/tot2:0; partN=std::max(0,k); if(cnt<30||k<=0||tot<=0){parts.clear();cum.clear();partN=0;}
+    for(int i=0;i<NK;i++)lastEv[i]=cnt?ev[i]/wsum:0;
     // learn what kind of player this is
     if(cnt>=20&&useSkill)skill.learn(lastEv,learnPow);
-    prev.clear(); prevK=0; if(k>0&&k<=6&&cnt>=100&&tot>0){ prevK=k; std::sort(raw.begin(),raw.end()); for(size_t i=0;i<raw.size();){ size_t j=i; double s=0; while(j<raw.size()&&raw[j].first==raw[i].first){s+=raw[j].second;j++;} prev.push_back({raw[i].first,(float)(s/(j-i)/meanW)}); i=j; } for(int t=0;t<32;t++)for(int c=0;c<8;c++)prevTile[t][c]=(float)((qc[t][c]/tot*cnt+3)/(pc[t][c]+3)); } }
+    prev.clear(); prevK=0; if(k>0&&k<=6&&cnt>=100&&tot>0){ prevK=k; std::sort(raw.begin(),raw.end(),[](const Raw&x,const Raw&y){return x.r<y.r;}); for(size_t i=0;i<raw.size();){ size_t j=i; double s=0,z=0; while(j<raw.size()&&raw[j].r==raw[i].r){s+=raw[j].w;z+=raw[j].i;j++;} prev.push_back({raw[i].r,(float)(s/z/meanW)}); i=j; } for(int t=0;t<32;t++)for(int c=0;c<8;c++)prevTile[t][c]=(float)((qc[t][c]/tot*wsum+3)/(pc[t][c]+3)); } }
   Gen gp[2]; std::vector<std::pair<u64,int>> memo; long memoHit=0,memoMiss=0;
-  void set(const Pos&q){ p=q; b0.clear(); memcpy(b0.sq[0],p.sq,NS); b0.rebuild(); p.unseen(un); bag=std::max(0,un.n-p.oppN); parts.clear();cum.clear();partN=0; if(eg.tt.empty())eg.init(17); if(memo.empty())memo.assign(1<<16,{0,0}); }
+  void set(const Pos&q){ p=q; if(p.last.type==1)memset(p.last.t,0,sizeof p.last.t); /* swapped tiles are secret: only their number is known */ b0.clear(); memcpy(b0.sq[0],p.sq,NS); b0.rebuild(); p.unseen(un); bag=std::max(0,un.n-p.oppN); parts.clear();cum.clear();partN=0; if(eg.tt.empty())eg.init(17); if(memo.empty())memo.assign(1<<16,{0,0}); }
   u8 sbag[100]; int sbn=0; Rack sopp;
   bool oracle=false; Rack oracleRack;
   void deal(u64 seed){ Rng r(seed); Rack rem=un; sopp=Rack(); if(oracle){sopp=oracleRack;for(int t=0;t<=cfg.A;t++){rem.c[t]-=sopp.c[t];}rem.n-=sopp.n;} else if(partN){ double x=r.unit()*cum.back(); size_t i=std::lower_bound(cum.begin(),cum.end(),(float)x)-cum.begin(); if(i>=parts.size())i=parts.size()-1; for(int j=0;j<partN&&sopp.n<p.oppN;j++){sopp.add(parts[i].t[j]);rem.sub(parts[i].t[j]);} }
     sbn=0; for(int t=0;t<=cfg.A;t++)for(int j=0;j<rem.c[t];j++)sbag[sbn++]=t; for(int i=sbn-1;i>0;i--)std::swap(sbag[i],sbag[r.below(i+1)]); while(sopp.n<p.oppN&&sbn)sopp.add(sbag[--sbn]); }
   // How each class replies in the lookahead: share of words overlooked, and how much it cares about what it keeps
   double oMiss=-1,oAlpha=1; bool useLevel=true; double levelCut=0;
-  static void levelOf(int c,double&miss,double&alpha){ static const double M[NC]={0,0,.25,.35,0,.6,.7,.85,.9,.95},A[NC]={1,1,1,.9,0,1,.6,.3,1,.1}; miss=M[c];alpha=A[c]; }
+  static void levelOf(int c,double&miss,double&alpha){ static const double M[NC]={0,.05,0,.25,.3,0,.6,.65,.8,.9,.9,.95},A[NC]={1,1,1,1,.9,0,1,.6,.25,.1,1,.1}; miss=M[c];alpha=A[c]; }
   void setLevel(u64 seed){ double miss=0,alpha=1; if(oMiss>=0){miss=oMiss;alpha=oAlpha;} else if(useLevel){ Rng r(seed^0x1234567); double x=r.unit(); int c=0; while(c<NC-1&&(x-=skill.q[c])>0)c++; levelOf(c,miss,alpha); if(miss<levelCut)miss=0; } gp[1].missT=(u32)(miss*4294967295.0); gp[1].missS=seed*0x2545F4914F6CDD1Dull; gp[1].lvScale=(int)(alpha*16); }
   // points per turn the opponent gives up (net of what the board returns to us), used beyond the lookahead's last step
   double drift=0,oLoss=-1,driftK=1;
-  static double lossOf(int c){ static const double L[NC]={0,0,2,3,3,5,7,12,13,19}; return L[c]; }
+  static double lossOf(int c){ static const double L[NC]={0,1,0,3,3,4,5,8,13,18,13,21}; return L[c]; }
   Sample roll(const Move&m,const Board&after,u64 seed){ setLevel(seed);
     Rng r(seed^0x55); u8 bg[100]; int bn=sbn; memcpy(bg,sbag,sbn); Rack k[2]={p.me,sopp}; Board b=after; int sp=p.spread, turn=0; int zeros=p.zeros; Sample o{0,0,0,0}; int lv[2]={0,0};
     auto finish=[&](int s){ o.sp=s; o.u=(s>0?1.f:s==0?.5f:0.f)+s*0.00004f; return o; };
@@ -147,11 +162,12 @@ struct Sim{
 // ---------- controller: decides which candidates get more simulations, and how deep ----------
 // Level 0 looks at every candidate shallowly. Each further level keeps the survivors, searches them deeper and
 // uses the previous level's estimate as its prior, so depth refines a verdict instead of restarting it.
-struct Controller{
+struct Controller{ int maxSwap=8,minSwap=4; /* swaps: at most 8, and the best 4 are always searched when within 15 points of the best simple value */
   std::vector<Arm> arms; int n=0; int bag=0; int level=0,maxLevel=0; double z=3.0,zMid=2.4,n0=60; int lateCap=30; bool lateFast=false,oldW=false; double lateZ=3.0,midZ=0; double coreS=0; bool done=false; long totalSims=0; int deepest=0;
   static int levels(int bag,double coreSec){ if(bag<=2)return 5; if(bag<=4)return 4; if(bag<=7)return 3; return coreSec<4?0:coreSec<10?1:coreSec<30?2:3; }
   void init(Sim&s,int maxArms,double coreSec=0){ arms.clear(); n=0;level=0;done=false;totalSims=0; bag=s.bag; std::vector<Move> v; s.g.subsets(s.p.me,s.bag,rackPts(s.un)); s.g.run(s.b0,&v); std::sort(v.begin(),v.end(),[](const Move&a,const Move&b){return a.eq>b.eq;});
-    zMid=coreSec<4?2.4:3.0; z=lateFast?2.4:lateZ; if(midZ>0)zMid=midZ; int cap=lateFast&&bag<=7?std::min(maxArms+30,45):maxArms+(bag<=7?30:0), ex=0; int top=v[0].eq; for(auto&m:v){ if((int)arms.size()>=cap)break; if(m.type==1&&++ex>8)continue; if(m.type==2&&bag>2&&v.size()>1)continue; if(arms.size()>=12&&bag>7&&top-m.eq>30*UNIT)break; arms.push_back({m,{}}); }
+    zMid=coreSec<4?2.4:3.0; z=lateFast?2.4:lateZ; if(midZ>0)zMid=midZ; int cap=lateFast&&bag<=7?std::min(maxArms+30,45):maxArms+(bag<=7?30:0), ex=0; int top=v[0].eq; for(auto&m:v){ if((int)arms.size()>=cap)break; if(m.type==1&&++ex>maxSwap)continue; if(m.type==2&&bag>2&&v.size()>1)continue; if(arms.size()>=12&&bag>7&&top-m.eq>30*UNIT)break; arms.push_back({m,{}}); }
+    if(minSwap){ int have=0; for(auto&a:arms)have+=a.m.type==1; int seen=0; for(auto&m:v)if(m.type==1){ if(++seen<=have)continue; if(have>=minSwap||top-m.eq>15*UNIT)break; arms.push_back({m,{}}); have++; } }
     if(bag<=2)for(auto&m:v)if(m.type==2){bool h=false; for(auto&a:arms)h|=a.m.type==2; if(!h)arms.push_back({m,{}});} coreS=coreSec; maxLevel=levels(bag,coreSec); n0=bag>7?60:bag>2?12:3; for(auto&a:arms)a.prior=priorOf(s,a.m); if(arms.size()<2)done=true; }
   static float priorOf(Sim&s,const Move&m){ float e=s.p.spread+m.eq/(float)UNIT; return 1-winP(s.un.n,-e)+e*0.00004f; }
   double score(const Arm&a)const{ return (a.su+n0*a.prior)/(n+n0); }
@@ -190,7 +206,7 @@ struct Player{ Sim s; Controller c; std::vector<std::unique_ptr<Sim>> ex; std::v
   Sim&sim(int i){ return i?*ex[i-1]:s; }
   void ready(){ while((int)ex.size()<threads-1){ ex.emplace_back(new Sim(s)); } pool.size(threads); if((int)egs.size()<threads-1){egs.resize(threads-1);} }
   void newGame(){ s.newGame(); for(auto&x:ex)x->newGame(); }
-  bool opt(const std::string&k,double v){ if(k=="threads")threads=(int)v; else if(k=="level")forceLevel=(int)v; else if(k=="carry")s.useCarry=v; else if(k=="old")s.oldModel=v; else if(k=="rep")s.autoRep=v; else if(k=="ifrac")inferFrac=v; else if(k=="omiss")s.oMiss=v; else if(k=="oalpha")s.oAlpha=v; else if(k=="lvl")s.useLevel=v; else if(k=="oloss")s.oLoss=v; else if(k=="lcut")s.levelCut=v; else if(k=="late")c.lateFast=v; else if(k=="oldw")c.oldW=v; else if(k=="latez")c.lateZ=v; else if(k=="midz")c.midZ=v; else return false; return true; }
+  bool opt(const std::string&k,double v){ if(k=="threads")threads=(int)v; else if(k=="level")forceLevel=(int)v; else if(k=="carry")s.useCarry=v; else if(k=="old")s.oldModel=v; else if(k=="rep")s.autoRep=v; else if(k=="ifrac")inferFrac=v; else if(k=="omiss")s.oMiss=v; else if(k=="oalpha")s.oAlpha=v; else if(k=="lvl")s.useLevel=v; else if(k=="oloss")s.oLoss=v; else if(k=="lcut")s.levelCut=v; else if(k=="late")c.lateFast=v; else if(k=="maxswap")c.maxSwap=v; else if(k=="minswap")c.minSwap=v; else if(k=="oldw")c.oldW=v; else if(k=="latez")c.lateZ=v; else if(k=="midz")c.midZ=v; else return false; return true; }
   Move think(const Pos&p,double ms,u64 seed){ ready(); const int T=threads; double t0=nowMs(); s.useInfer=infer; s.set(p); for(int i=1;i<T;i++){sim(i).useInfer=infer;sim(i).set(p);}
     if(s.bag==0){ egTotal++; if(T==1){ if(eg.tt.empty())eg.init(18); Move m; eg.solve(s.b0,p.me,s.un,p.zeros>0,ms,m); egSolved+=eg.solved; return m; }
       std::vector<Move> bm(T); std::vector<int> val(T,-99999); pool.run([&](int i){ Endgame&e=i?egs[i-1]:eg; if(e.tt.empty())e.init(18); Board b=s.b0; b.dirty=~0u;b.epoch=0; val[i]=e.solve(b,p.me,s.un,p.zeros>0,ms,bm[i],30,i,T); });
